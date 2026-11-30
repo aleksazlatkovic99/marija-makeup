@@ -271,8 +271,9 @@ const CONFIG = {
   CLOSE_HOUR: 18,                        // last session ends 18:00 (starts 17:00)
   WORK_DAYS: [1, 2, 3, 4, 5, 6],         // 0=Sun, 1=Mon ... 6=Sat  -> Monday to Saturday
 
-  // Normally only NEXT month can be booked. After this day of the month,
-  // any free slots left in the CURRENT month also open up.
+  // Clients can book from NEXT month up to BOOK_MONTHS_AHEAD months ahead (weddings etc.).
+  // The CURRENT month stays closed until after LAST_MINUTE_AFTER_DAY; then its free slots open up.
+  BOOK_MONTHS_AHEAD: 12,
   LAST_MINUTE_AFTER_DAY: 15,
   // Those leftover current-month studio slots (unbooked or cancelled) get DISCOUNT_RATE off.
   DISCOUNT_RATE: 0.2,                    // 20% off
@@ -416,11 +417,14 @@ function buildSchedule_(now, records, cfg) {
     });
     if (any) months.push({ y: cur.y, m: cur.m, lastMinute: true, discounted: discountActive });
   }
-  months.push({ y: next.y, m: next.m, lastMinute: false, discounted: false });
-  workDates_(next.y, next.m, cfg).forEach(function (dt) {
-    const slots = freeSlots(dt, false);
-    if (slots.length) addDay(dt, slots);
-  });
+  for (let k = 0; k < cfg.BOOK_MONTHS_AHEAD; k++) {
+    const i = next.y * 12 + (next.m - 1) + k, mo = { y: Math.floor(i / 12), m: i % 12 + 1 };
+    months.push({ y: mo.y, m: mo.m, lastMinute: false, discounted: false });
+    workDates_(mo.y, mo.m, cfg).forEach(function (dt) {
+      const slots = freeSlots(dt, false);
+      if (slots.length) addDay(dt, slots);
+    });
+  }
 
   return {
     months: months,
@@ -682,7 +686,7 @@ var I18N = {
     dateTitle: 'Izaberite datum', dateHintHome: 'Za dolazak na adresu prikazani su samo datumi od {from}.',
     noDates: 'Trenutno nema slobodnih termina. Pišite nam na Instagram ili mejl.',
     timeTitle: 'Izaberite vreme · {date}', timeTitleHome: 'Izaberite vreme dolaska · {date}',
-    dealWord: 'popust', badge: '-{pct}%', tagOff: '{pct}% popusta na slobodne datume', tagLast: 'Last-minute termini', legendSoon: 'naredna 3 meseca', legendFree: 'ima slobodnih termina', opensOn: 'Termini za {month} se otvaraju {date}.',
+    dealWord: 'popust', badge: '-{pct}%', tagOff: '{pct}% popusta na slobodne datume', tagLast: 'Last-minute termini', legendSoon: 'naredna 3 meseca', legendFree: 'ima slobodnih termina',
     banner: 'Last-minute ponuda: preostali termini za {month} su {pct}% jeftiniji, sada {price}.',
     freeTimes: '{n} slobodnih termina',
     extrasTitle: 'Da li želite nešto dodatno?', yes: 'Da', no: 'Ne', wishLabel: 'Šta biste želeli?',
@@ -743,7 +747,7 @@ var I18N = {
     dateTitle: 'Choose a date', dateHintHome: 'For home visits, only dates from {from} are shown.',
     noDates: 'No free times right now. Please message us on Instagram or by email.',
     timeTitle: 'Choose a time · {date}', timeTitleHome: 'Choose your arrival time · {date}',
-    dealWord: 'deal', badge: '{pct}% off', tagOff: '{pct}% off free dates', tagLast: 'Last-minute spots', legendSoon: 'next 3 months', legendFree: 'free times available', opensOn: 'Bookings for {month} open on {date}.',
+    dealWord: 'deal', badge: '{pct}% off', tagOff: '{pct}% off free dates', tagLast: 'Last-minute spots', legendSoon: 'next 3 months', legendFree: 'free times available',
     banner: 'Last-minute offer: {pct}% off the remaining {month} sessions, now {price}.',
     freeTimes: '{n} times free',
     extrasTitle: 'Do you want anything extra in your session?', yes: 'Yes', no: 'No', wishLabel: 'What would you like?',
@@ -929,18 +933,10 @@ each('[data-type]', function (b) {
 });
 
 // ---- step 2: calendar ----
-function addMonths(y, m, k) { var i = y * 12 + (m - 1) + k; return { y: Math.floor(i / 12), m: i % 12 + 1 }; }
 function yearMonths() {
-  // Next month is always the last entry the schedule sends; an optional last-minute (current) month comes first.
-  var ms = S.data.months, next = ms[ms.length - 1], list = [];
-  var lm = ms.filter(function (m) { return m.lastMinute; })[0];
-  if (lm) list.push(lm);
-  for (var k = 0; k < 12; k++) {
-    var mo = addMonths(next.y, next.m, k);
-    list.push(k === 0 ? next : { y: mo.y, m: mo.m, future: true });
-    list[list.length - 1].soon = k < 3;
-  }
-  return list;
+  // An optional last-minute (current) month first, then every bookable month ahead; the next 3 are highlighted.
+  var k = 0;
+  return S.data.months.map(function (mo) { mo.soon = !mo.lastMinute && k++ < 3; return mo; });
 }
 function renderCalendar() {
   var cal = $('calendar'); cal.innerHTML = '';
@@ -997,10 +993,7 @@ function renderCalendar() {
     box.appendChild(grid);
     if (!has(mo)) {
       var note = document.createElement('p'); note.className = 'hint mnote';
-      var opens = addMonths(mo.y, mo.m, -1);
-      note.textContent = mo.future
-        ? t('opensOn', { month: LANG === 'sr' ? L().months[mo.m - 1].toLowerCase() : L().months[mo.m - 1], date: shortDate(opens.y + '-' + (opens.m < 10 ? '0' : '') + opens.m + '-01') })
-        : t('noDates');
+      note.textContent = t('noDates');
       box.appendChild(note);
     }
     cal.appendChild(box);
