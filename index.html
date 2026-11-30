@@ -3,7 +3,10 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400&family=Great+Vibes&family=Jost:wght@400;500;600;700&display=swap">
 <style>
+  /* Rebofah: put the font file in fonts/ next to index.html (Rebofah.woff2, .woff, .ttf or .otf). */
+  @font-face { font-family: "Rebofah"; src: local("Rebofah"), local("Rebofah Regular"), url("fonts/Rebofah.woff2") format("woff2"), url("fonts/Rebofah.woff") format("woff"), url("fonts/Rebofah.ttf") format("truetype"), url("fonts/Rebofah.otf") format("opentype"); font-display: swap; }
   :root {
+    --name: #D8CDBB; /* a slightly deeper ivory for the name over the photo */
     --brand: #3F2021; /* Pantone 4975 C */
     --ivory: #E8E2D6;
     --bg: var(--brand); --card: rgba(244, 239, 231, 0.97); --field: #fbf8f3; --ink: #2e1b1b; --muted: #7d6965; --line: #ddd2c5;
@@ -22,7 +25,7 @@
   .hero .intro text { font-family: "Bodoni Moda", Didot, "Times New Roman", serif; font-style: italic; font-size: 21px; letter-spacing: .04em; fill: var(--ivory); }
   .hero .oval { width: var(--ow); aspect-ratio: 0.72; border-radius: 50%; overflow: hidden; background: #cfc5b8; box-shadow: 0 22px 50px rgba(20, 6, 6, .45), 0 0 0 1px rgba(232, 226, 214, .22); }
   .hero .oval img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
-  .hero h1 { position: absolute; left: 50%; top: 79%; transform: translate(-50%, -50%); width: var(--hw); margin: 0; font-family: "Bodoni Moda", Didot, "Times New Roman", serif; font-weight: 400; font-size: clamp(40px, 14.2vw, 64px); line-height: .9; letter-spacing: -.01em; color: var(--ivory); text-shadow: 0 1px 2px rgba(40, 14, 14, .28), 0 4px 18px rgba(40, 14, 14, .38); }
+  .hero h1 { position: absolute; left: 50%; top: 79%; transform: translate(-50%, -50%); width: var(--hw); margin: 0; font-family: "Rebofah", "Bodoni Moda", Didot, "Times New Roman", serif; font-weight: 400; font-size: clamp(40px, 14.2vw, 64px); line-height: .9; letter-spacing: -.01em; color: var(--name); -webkit-text-stroke: 3px rgba(46, 20, 21, .85); paint-order: stroke fill; text-shadow: 0 2px 4px rgba(40, 14, 14, .35), 0 6px 22px rgba(40, 14, 14, .45); }
   .hero h1 span { display: block; }
   .hero .studio { margin: 22px 0 0; font-size: 13px; font-weight: 500; letter-spacing: .5em; text-transform: uppercase; padding-left: .5em; color: var(--ivory); }
   .hero .bio { margin: 14px 0 0; font-family: "Bodoni Moda", Didot, serif; font-size: 18px; font-style: italic; color: var(--ivory); }
@@ -51,6 +54,20 @@
   .day.sel { background: var(--accent); color: var(--accent-ink); }
   .day.deal::after { content: "20% off"; position: absolute; top: -6px; right: -5px; z-index: 1; padding: 1px 4px; border-radius: 6px; background: var(--deal); color: #fff; font-size: 9px; font-weight: 700; line-height: 1.35; white-space: nowrap; box-shadow: 0 0 0 1.5px var(--card); }
   .grid { padding-top: 4px; }
+  .mstrip { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 8px; margin: 0 -2px; scrollbar-width: thin; }
+  .mchip { flex: none; scroll-snap-align: start; min-width: 58px; position: relative; border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 10px; padding: 7px 6px 6px; font: inherit; cursor: pointer; text-align: center; line-height: 1.15; }
+  .mchip b { display: block; font-size: 15px; font-weight: 600; }
+  .mchip small { font-size: 11px; }
+  .mchip.soon { background: var(--accent-soft); border-color: #c9b19f; color: var(--ink); }
+  .mchip.free::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--deal); }
+  .mchip.sel { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .mchip.sel.free::after { background: #9fe0b9; }
+  .mlegend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 2px 0 12px; font-size: 12px; color: var(--muted); }
+  .mlegend .key { display: inline-block; width: 12px; height: 12px; border-radius: 4px; margin-left: 6px; }
+  .mlegend .key:first-child { margin-left: 0; }
+  .mlegend .key.soon { background: var(--accent-soft); border: 1px solid #c9b19f; }
+  .mlegend .key.free { width: 6px; height: 6px; border-radius: 50%; background: var(--deal); margin-left: 12px; }
+  .mnote { text-align: center; margin-top: 10px; }
   .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
   .chip { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 8px; font: inherit; font-size: 15px; cursor: pointer; text-align: center; }
   .chip small { display: block; color: var(--muted); font-size: 12px; }
@@ -410,7 +427,7 @@ function buildSchedule_(now, records, cfg) {
   return {
     months: months,
     days: days,
-    discount: { active: discountActive, rate: cfg.DISCOUNT_RATE, price: discountPrice },
+    discount: { active: discountActive && months.some(function (mo) { return mo.lastMinute; }), rate: cfg.DISCOUNT_RATE, price: discountPrice },
     homeFrom: ymd_(homeFromDate.getUTCFullYear(), homeFromDate.getUTCMonth() + 1, homeFromDate.getUTCDate()),
     stats: { currentMonthBookedShare: bookedShare, capacity: capacity, booked: bookedCount },
   };
@@ -667,7 +684,7 @@ var I18N = {
     dateTitle: 'Izaberite datum', dateHintHome: 'Za dolazak na adresu prikazani su samo datumi od {from}.',
     noDates: 'Trenutno nema slobodnih termina. Pišite nam na Instagram ili mejl.',
     timeTitle: 'Izaberite vreme · {date}', timeTitleHome: 'Izaberite vreme dolaska · {date}',
-    dealWord: 'popust', badge: '-{pct}%', tagOff: '{pct}% popusta na slobodne datume', tagLast: 'Last-minute termini',
+    dealWord: 'popust', badge: '-{pct}%', tagOff: '{pct}% popusta na slobodne datume', tagLast: 'Last-minute termini', legendSoon: 'naredna 3 meseca', legendFree: 'ima slobodnih termina', opensOn: 'Termini za {month} se otvaraju {date}.',
     banner: 'Last-minute ponuda: preostali termini za {month} su {pct}% jeftiniji, sada {price}.',
     freeTimes: '{n} slobodnih termina',
     extrasTitle: 'Da li želite nešto dodatno?', yes: 'Da', no: 'Ne', wishLabel: 'Šta biste želeli?',
@@ -728,7 +745,7 @@ var I18N = {
     dateTitle: 'Choose a date', dateHintHome: 'For home visits, only dates from {from} are shown.',
     noDates: 'No free times right now. Please message us on Instagram or by email.',
     timeTitle: 'Choose a time · {date}', timeTitleHome: 'Choose your arrival time · {date}',
-    dealWord: 'deal', badge: '{pct}% off', tagOff: '{pct}% off free dates', tagLast: 'Last-minute spots',
+    dealWord: 'deal', badge: '{pct}% off', tagOff: '{pct}% off free dates', tagLast: 'Last-minute spots', legendSoon: 'next 3 months', legendFree: 'free times available', opensOn: 'Bookings for {month} open on {date}.',
     banner: 'Last-minute offer: {pct}% off the remaining {month} sessions, now {price}.',
     freeTimes: '{n} times free',
     extrasTitle: 'Do you want anything extra in your session?', yes: 'Yes', no: 'No', wishLabel: 'What would you like?',
@@ -858,7 +875,7 @@ function load() {
 }
 
 function render(data) {
-  S.data = data; S.byDate = {}; S.date = null; S.slot = null; S.done = null;
+  S.data = data; S.byDate = {}; S.date = null; S.month = null; S.slot = null; S.done = null;
   if (data.contact) CONTACT = data.contact;
   data.days.forEach(function (d) { S.byDate[d.date] = d; });
   applyLang();
@@ -883,9 +900,9 @@ function renderStatic() {
     localTravel: money(h.localTravel), km: h.includedKm, travel: money(h.travel), perKm: money(h.perKm), deposit: money(h.deposit),
   });
   show($('homeInfo'), S.type === 'home');
-  var showBanner = S.data.discount.active && S.type !== 'home';
-  if (S.data.discount.active) {
-    var lm = S.data.months.filter(function (m) { return m.lastMinute; })[0];
+  var lm = S.data.months.filter(function (m) { return m.lastMinute; })[0];
+  var showBanner = S.data.discount.active && !!lm && S.type !== 'home';
+  if (showBanner) {
     $('banner').textContent = t('banner', { pct: pct(), month: LANG === 'sr' ? L().months[lm.m - 1].toLowerCase() : L().months[lm.m - 1], price: money(S.data.discount.price) });
   }
   show($('banner'), showBanner && !S.done);
@@ -916,14 +933,45 @@ each('[data-type]', function (b) {
 });
 
 // ---- step 2: calendar ----
+function addMonths(y, m, k) { var i = y * 12 + (m - 1) + k; return { y: Math.floor(i / 12), m: i % 12 + 1 }; }
+function yearMonths() {
+  // Next month is always the last entry the schedule sends; an optional last-minute (current) month comes first.
+  var ms = S.data.months, next = ms[ms.length - 1], list = [];
+  var lm = ms.filter(function (m) { return m.lastMinute; })[0];
+  if (lm) list.push(lm);
+  for (var k = 0; k < 12; k++) {
+    var mo = addMonths(next.y, next.m, k);
+    list.push(k === 0 ? next : { y: mo.y, m: mo.m, future: true });
+    list[list.length - 1].soon = k < 3;
+  }
+  return list;
+}
 function renderCalendar() {
   var cal = $('calendar'); cal.innerHTML = '';
   var days = visibleDays(), open = {};
   days.forEach(function (d) { open[d.date] = d; });
-  if (!days.length) { cal.innerHTML = '<p class="muted">' + esc(t('noDates')) + '</p>'; return; }
-  S.data.months.forEach(function (mo) {
-    var monthHas = days.some(function (d) { return d.y === mo.y && d.m === mo.m; });
-    if (!monthHas && S.type === 'home') return;
+  var months = yearMonths();
+  function has(mo) { return days.some(function (d) { return d.y === mo.y && d.m === mo.m; }); }
+  var cur = months.filter(function (mo) { return S.month && mo.y === S.month.y && mo.m === S.month.m; })[0];
+  if (!cur) { cur = months.filter(has)[0] || months.filter(function (mo) { return !mo.lastMinute; })[0]; S.month = { y: cur.y, m: cur.m }; }
+
+  var strip = document.createElement('div'); strip.className = 'mstrip'; strip.setAttribute('role', 'tablist');
+  months.forEach(function (mo) {
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab');
+    b.className = 'mchip' + (mo.soon ? ' soon' : '') + (has(mo) ? ' free' : '') + (mo === cur ? ' sel' : '');
+    b.setAttribute('aria-selected', mo === cur);
+    b.innerHTML = '<b>' + esc(L().months[mo.m - 1].slice(0, 3)) + '</b><small>' + mo.y + '</small>';
+    b.title = L().months[mo.m - 1] + ' ' + mo.y;
+    b.onclick = function () { S.month = { y: mo.y, m: mo.m }; renderCalendar(); };
+    strip.appendChild(b);
+  });
+  cal.appendChild(strip);
+  var legend = document.createElement('p'); legend.className = 'mlegend';
+  legend.innerHTML = '<span class="key soon"></span>' + esc(t('legendSoon')) + '<span class="key free"></span>' + esc(t('legendFree'));
+  cal.appendChild(legend);
+  requestAnimationFrame(function () { var s = strip.querySelector('.sel'); if (s) strip.scrollLeft = s.offsetLeft - strip.offsetLeft - 8; });
+
+  [cur].forEach(function (mo) {
     var box = document.createElement('div'); box.className = 'month';
     var title = document.createElement('div'); title.className = 'month-title';
     var tag = S.type === 'home' ? '' : mo.discounted ? '<span class="tag">' + esc(t('tagOff', { pct: pct() })) + '</span>' : mo.lastMinute ? '<span class="tag" style="color:var(--muted)">' + esc(t('tagLast')) + '</span>' : '';
@@ -951,6 +999,14 @@ function renderCalendar() {
       grid.appendChild(btn);
     }
     box.appendChild(grid);
+    if (!has(mo)) {
+      var note = document.createElement('p'); note.className = 'hint mnote';
+      var opens = addMonths(mo.y, mo.m, -1);
+      note.textContent = mo.future
+        ? t('opensOn', { month: LANG === 'sr' ? L().months[mo.m - 1].toLowerCase() : L().months[mo.m - 1], date: shortDate(opens.y + '-' + (opens.m < 10 ? '0' : '') + opens.m + '-01') })
+        : t('noDates');
+      box.appendChild(note);
+    }
     cal.appendChild(box);
   });
 }
