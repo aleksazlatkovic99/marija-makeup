@@ -78,6 +78,8 @@ function isCancelledStatus_(s) { return /^(otkaz|cancel)/.test(plainKey_(s)); }
 function isBlockedStatus_(s) { return /^(blok|block|zauzet|slobodan dan)/.test(plainKey_(s)); }
 function isHomeType_(s) { return /dolaz|adres|home/.test(plainKey_(s)); }
 
+function hasFree_(slots) { return slots.some(function (s) { return !s.taken; }); }
+
 /** Cleans up a row as typed in the sheet ("2026-12-3", "16.12.2026", "9:00", "all", "Otkazano", ...). */
 function normalizeRecord_(r, cfg) {
   let date = String(r.date || '').trim();
@@ -149,15 +151,17 @@ function buildSchedule_(now, records, cfg) {
     const slots = [];
     times.forEach(function (t) {
       const k = dt.date + ' ' + t;
-      if (booked[k] || blocked[k]) return;
       if (isCurrentMonth && (dt.d * 24 + Number(t.slice(0, 2))) * 60 < cutoff) return;
+      // Booked or blocked hours stay in the list as "taken": clients see them but can't pick them.
+      if (booked[k] || blocked[k]) { slots.push({ time: t, endTime: endTime_(t), taken: true, home: false, homeEnd: pad_(Number(t.slice(0, 2)) + cfg.HOME_VISIT_HOURS) + ':00' }); return; }
       const disc = isCurrentMonth && discountActive;
       slots.push({ time: t, endTime: endTime_(t), price: disc ? discountPrice : fullPrice, discounted: disc });
     });
     // A home visit can start at a free hour only when the next HOME_VISIT_HOURS hours are all free.
     const free = {};
-    slots.forEach(function (s) { free[s.time] = true; });
+    slots.forEach(function (s) { if (!s.taken) free[s.time] = true; });
     slots.forEach(function (s) {
+      if (s.taken) return;
       const start = Number(s.time.slice(0, 2)), end = start + cfg.HOME_VISIT_HOURS;
       let ok = end <= cfg.CLOSE_HOUR;
       for (let h = start; ok && h < end; h++) ok = !!free[pad_(h) + ':00'];
@@ -169,6 +173,7 @@ function buildSchedule_(now, records, cfg) {
   function addDay(dt, slots) {
     const homeDate = dayNumber_(dt.y, dt.m, dt.d) >= homeFrom;
     days.push({ date: dt.date, y: dt.y, m: dt.m, d: dt.d, slots: slots,
+      free: slots.filter(function (s) { return !s.taken; }).length,
       home: homeDate && slots.some(function (s) { return s.home; }) });
   }
 
@@ -179,7 +184,7 @@ function buildSchedule_(now, records, cfg) {
     let any = false;
     curDays.forEach(function (dt) {
       const slots = freeSlots(dt, true);
-      if (slots.length) { any = true; addDay(dt, slots); }
+      if (hasFree_(slots)) { any = true; addDay(dt, slots); }
     });
     if (any) months.push({ y: cur.y, m: cur.m, lastMinute: true, discounted: discountActive });
   }
@@ -188,7 +193,7 @@ function buildSchedule_(now, records, cfg) {
     months.push({ y: mo.y, m: mo.m, lastMinute: false, discounted: false });
     workDates_(mo.y, mo.m, cfg).forEach(function (dt) {
       const slots = freeSlots(dt, false);
-      if (slots.length) addDay(dt, slots);
+      if (hasFree_(slots)) addDay(dt, slots);
     });
   }
 
@@ -205,7 +210,7 @@ function findDaySlot_(schedule, date, time) {
   for (let i = 0; i < schedule.days.length; i++) {
     const day = schedule.days[i];
     if (day.date !== date) continue;
-    const s = day.slots.filter(function (x) { return x.time === time; })[0];
+    const s = day.slots.filter(function (x) { return x.time === time && !x.taken; })[0];
     return s ? { day: day, slot: s } : null;
   }
   return null;

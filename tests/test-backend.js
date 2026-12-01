@@ -201,7 +201,8 @@ test('home visit blocks 3 hours (12:00–15:00)', function () {
   const r = e.api.submitBooking(form(Object.assign({ date: '2027-01-12', time: '12:00' }, HOME)));
   assert.strictEqual(r.endTime, '15:00'); assert.strictEqual(e.rows()[0]['Trajanje (h)'], 3);
   const day = e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-12'; });
-  const times = day.slots.map(function (s) { return s.time; });
+  const times = day.slots.filter(function (s) { return !s.taken; }).map(function (s) { return s.time; });
+  ['12:00', '13:00', '14:00'].forEach(function (t) { assert.ok(day.slots.find(function (s) { return s.time === t; }).taken, t + ' must stay visible as taken'); });
   ['12:00', '13:00', '14:00'].forEach(function (t) { assert.ok(times.indexOf(t) === -1, t + ' must be taken'); });
   assert.ok(times.indexOf('15:00') !== -1 && times.indexOf('11:00') !== -1);
   assert.strictEqual(err(function () { e.api.submitBooking(form({ name: 'Ana', date: '2027-01-12', time: '13:00' })); }), 'ERR_TAKEN');
@@ -237,7 +238,7 @@ test('rows typed by hand: 16.1.2027, 9:00, real Sheets dates', function () {
   e.sheets.Bookings.rows.push(['', '', '16.1.2027', '9:00', '', 'Potvrđeno']);
   e.sheets.Bookings.rows.push(['', '', new Date('2027-01-17T00:00:00+01:00'), '10:00', '', 'Potvrđeno']);
   const s = e.api.getSchedule();
-  const t = function (date) { return s.days.find(function (d) { return d.date === date; }).slots.map(function (x) { return x.time; }); };
+  const t = function (date) { return s.days.find(function (d) { return d.date === date; }).slots.filter(function (x) { return !x.taken; }).map(function (x) { return x.time; }); };
   assert.ok(t('2027-01-16').indexOf('09:00') === -1); assert.ok(t('2027-01-17').indexOf('10:00') === -1);
 });
 
@@ -285,6 +286,17 @@ test('testirajMejlove sends both test e-mails to Marija', function () {
   e.api.testirajMejlove();
   assert.strictEqual(e.mails.length, 2);
   assert.ok(e.mails.every(function (m) { return m.to === e.api.CONFIG.OWNER_EMAIL && m.subject.startsWith('[TEST]'); }));
+});
+
+test('taken times stay in the list (marked taken), free ones are bookable, a full day stays visible in no list', function () {
+  const e = makeEnv(NOW); e.api.podesiTabelu();
+  e.api.submitBooking(form({ date: '2027-01-10', time: '08:00' }));
+  const day = e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-10'; });
+  assert.strictEqual(day.slots.length, 10);
+  assert.strictEqual(day.slots[0].time, '08:00'); assert.strictEqual(day.slots[0].taken, true);
+  assert.ok(!('price' in day.slots[0]), 'no price or client data on a taken slot');
+  assert.strictEqual(day.free, 9);
+  assert.strictEqual(err(function () { e.api.submitBooking(form({ name: 'Ana', date: '2027-01-10', time: '08:00' })); }), 'ERR_TAKEN');
 });
 
 console.log('\n' + passed + ' tests passed');

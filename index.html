@@ -69,6 +69,7 @@
   .mlegend .key.soon { background: var(--accent-soft); border: 1px solid #c9b19f; }
   .mlegend .key.free { width: 6px; height: 6px; border-radius: 50%; background: var(--deal); margin-left: 12px; }
   .mnote { text-align: center; margin-top: 10px; }
+  .chip.taken { cursor: not-allowed; opacity: .55; background: transparent; color: var(--muted); }
   .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
   .chip { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 8px; font: inherit; font-size: 15px; cursor: pointer; text-align: center; }
   .chip small { display: block; color: var(--muted); font-size: 12px; }
@@ -339,6 +340,8 @@ function isCancelledStatus_(s) { return /^(otkaz|cancel)/.test(plainKey_(s)); }
 function isBlockedStatus_(s) { return /^(blok|block|zauzet|slobodan dan)/.test(plainKey_(s)); }
 function isHomeType_(s) { return /dolaz|adres|home/.test(plainKey_(s)); }
 
+function hasFree_(slots) { return slots.some(function (s) { return !s.taken; }); }
+
 /** Cleans up a row as typed in the sheet ("2026-12-3", "16.12.2026", "9:00", "all", "Otkazano", ...). */
 function normalizeRecord_(r, cfg) {
   let date = String(r.date || '').trim();
@@ -410,15 +413,17 @@ function buildSchedule_(now, records, cfg) {
     const slots = [];
     times.forEach(function (t) {
       const k = dt.date + ' ' + t;
-      if (booked[k] || blocked[k]) return;
       if (isCurrentMonth && (dt.d * 24 + Number(t.slice(0, 2))) * 60 < cutoff) return;
+      // Booked or blocked hours stay in the list as "taken": clients see them but can't pick them.
+      if (booked[k] || blocked[k]) { slots.push({ time: t, endTime: endTime_(t), taken: true, home: false, homeEnd: pad_(Number(t.slice(0, 2)) + cfg.HOME_VISIT_HOURS) + ':00' }); return; }
       const disc = isCurrentMonth && discountActive;
       slots.push({ time: t, endTime: endTime_(t), price: disc ? discountPrice : fullPrice, discounted: disc });
     });
     // A home visit can start at a free hour only when the next HOME_VISIT_HOURS hours are all free.
     const free = {};
-    slots.forEach(function (s) { free[s.time] = true; });
+    slots.forEach(function (s) { if (!s.taken) free[s.time] = true; });
     slots.forEach(function (s) {
+      if (s.taken) return;
       const start = Number(s.time.slice(0, 2)), end = start + cfg.HOME_VISIT_HOURS;
       let ok = end <= cfg.CLOSE_HOUR;
       for (let h = start; ok && h < end; h++) ok = !!free[pad_(h) + ':00'];
@@ -430,6 +435,7 @@ function buildSchedule_(now, records, cfg) {
   function addDay(dt, slots) {
     const homeDate = dayNumber_(dt.y, dt.m, dt.d) >= homeFrom;
     days.push({ date: dt.date, y: dt.y, m: dt.m, d: dt.d, slots: slots,
+      free: slots.filter(function (s) { return !s.taken; }).length,
       home: homeDate && slots.some(function (s) { return s.home; }) });
   }
 
@@ -440,7 +446,7 @@ function buildSchedule_(now, records, cfg) {
     let any = false;
     curDays.forEach(function (dt) {
       const slots = freeSlots(dt, true);
-      if (slots.length) { any = true; addDay(dt, slots); }
+      if (hasFree_(slots)) { any = true; addDay(dt, slots); }
     });
     if (any) months.push({ y: cur.y, m: cur.m, lastMinute: true, discounted: discountActive });
   }
@@ -449,7 +455,7 @@ function buildSchedule_(now, records, cfg) {
     months.push({ y: mo.y, m: mo.m, lastMinute: false, discounted: false });
     workDates_(mo.y, mo.m, cfg).forEach(function (dt) {
       const slots = freeSlots(dt, false);
-      if (slots.length) addDay(dt, slots);
+      if (hasFree_(slots)) addDay(dt, slots);
     });
   }
 
@@ -466,7 +472,7 @@ function findDaySlot_(schedule, date, time) {
   for (let i = 0; i < schedule.days.length; i++) {
     const day = schedule.days[i];
     if (day.date !== date) continue;
-    const s = day.slots.filter(function (x) { return x.time === time; })[0];
+    const s = day.slots.filter(function (x) { return x.time === time && !x.taken; })[0];
     return s ? { day: day, slot: s } : null;
   }
   return null;
@@ -726,7 +732,7 @@ var I18N = {
     timeTitle: 'Izaberite vreme · {date}', timeTitleHome: 'Izaberite vreme dolaska · {date}',
     dealWord: 'popust', badge: '-{pct}%', tagOff: '{pct}% popusta na slobodne datume', tagLast: 'Last-minute termini', legendSoon: 'naredna 3 meseca', legendFree: 'ima slobodnih termina',
     banner: 'Last-minute ponuda: preostali termini za {month} su {pct}% jeftiniji, sada {price}.',
-    freeTimes: '{n} slobodnih termina',
+    freeTimes: '{n} slobodnih termina', taken: 'Zauzeto',
     extrasTitle: 'Da li želite nešto dodatno?', yes: 'Da', no: 'Ne', wishLabel: 'Šta biste želeli?',
     wishPh: 'npr. veštačke trepavice, frizura, svadbeni izgled, slika koja vam se dopada…',
     wishHint: 'Dodatne stavke se naplaćuju posebno. Cenu ćemo potvrditi sa vama.',
@@ -787,7 +793,7 @@ var I18N = {
     timeTitle: 'Choose a time · {date}', timeTitleHome: 'Choose your arrival time · {date}',
     dealWord: 'deal', badge: '{pct}% off', tagOff: '{pct}% off free dates', tagLast: 'Last-minute spots', legendSoon: 'next 3 months', legendFree: 'free times available',
     banner: 'Last-minute offer: {pct}% off the remaining {month} sessions, now {price}.',
-    freeTimes: '{n} times free',
+    freeTimes: '{n} times free', taken: 'Booked',
     extrasTitle: 'Do you want anything extra in your session?', yes: 'Yes', no: 'No', wishLabel: 'What would you like?',
     wishPh: 'e.g. false lashes, hairstyling, bridal look, a photo you like…',
     wishHint: "Extras are priced separately. We'll confirm the price with you.",
@@ -1020,9 +1026,9 @@ function renderCalendar() {
       btn.type = 'button'; btn.textContent = d; btn.className = 'day';
       if (day) {
         btn.classList.add('open');
-        if (S.type !== 'home' && day.slots.some(function (s) { return s.discounted; })) { btn.classList.add('deal'); btn.setAttribute('data-badge', t('badge', { pct: pct() })); }
+        if (S.type !== 'home' && day.slots.some(function (s) { return s.discounted && !s.taken; })) { btn.classList.add('deal'); btn.setAttribute('data-badge', t('badge', { pct: pct() })); }
         if (S.date === key) btn.classList.add('sel');
-        btn.setAttribute('aria-label', prettyDate(key) + ', ' + t('freeTimes', { n: day.slots.length }));
+        btn.setAttribute('aria-label', prettyDate(key) + ', ' + t('freeTimes', { n: S.type === 'home' ? day.slots.filter(function (s) { return s.home; }).length : day.free }));
         btn.onclick = (function (k) { return function () { pickDate(k); }; })(key);
       } else {
         btn.disabled = true;
@@ -1055,10 +1061,17 @@ function renderSlots() {
   $('timeTitle').textContent = t(S.type === 'home' ? 'timeTitleHome' : 'timeTitle', { date: prettyDate(S.date) });
   var wrap = $('slots'); wrap.innerHTML = '';
   var home = S.type === 'home';
-  day.slots.filter(function (s) { return !home || s.home; }).forEach(function (s) {
+  day.slots.forEach(function (s) {
+    var off = home ? !s.home : !!s.taken;
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip' + (S.slot && S.slot.time === s.time ? ' sel' : '');
     var deal = S.type !== 'home' && s.discounted;
+    if (off) {
+      b.disabled = true; b.classList.add('taken');
+      b.innerHTML = '<s>' + s.time + '–' + (home ? s.homeEnd : s.endTime) + '</s><small>' + esc(t('taken')) + '</small>';
+      wrap.appendChild(b);
+      return;
+    }
     b.innerHTML = s.time + '–' + (home ? s.homeEnd : s.endTime) + '<small>' + money(slotPrice(s)) + (deal ? ' · ' + esc(t('dealWord')) : '') + '</small>';
     b.onclick = function () {
       S.slot = s;
