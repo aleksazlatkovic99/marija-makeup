@@ -1,6 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
-<title>Makeup Booking Preview</title>
+<title>Marija Jezdimirović · Makeup studio</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<base target="_top">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400&family=Cormorant+Garamond:ital,wght@1,500&family=Great+Vibes&family=Jost:wght@400;500;600;700&display=swap">
 <style>
   /* Rebofah: put the font file in fonts/ next to index.html (Rebofah.woff2, .woff, .ttf or .otf). */
@@ -260,7 +261,7 @@
 
 <script>
 var CONTACT = {"email": "marijajmakeup@gmail.com", "phone": "+381642321131", "instagram": "mariijajmakeup", "signature": "Marija's Makeup Studio"};
-// ---- Preview-only stand-in for the Google backend ----
+// ==== PRAVILA START: shared with apps-script/Pravila.gs (run `node tools/build-pravila.js` after editing) ====
 const CONFIG = {
   OWNER_EMAIL: 'marijajmakeup@gmail.com',        // where booking inquiries are sent
   BUSINESS_NAME: 'Marija Jezdimirovic Makeup Studio', // shown on the page and in emails
@@ -269,7 +270,7 @@ const CONFIG = {
 
   OPEN_HOUR: 8,                          // first session starts 08:00
   CLOSE_HOUR: 18,                        // last session ends 18:00 (starts 17:00)
-  WORK_DAYS: [1, 2, 3, 4, 5, 6],         // 0=Sun, 1=Mon ... 6=Sat  -> Monday to Saturday
+  WORK_DAYS: [0, 1, 2, 3, 4, 5, 6],      // 0=Sun, 1=Mon ... 6=Sat  -> every day
 
   // Clients can book from NEXT month up to BOOK_MONTHS_AHEAD months ahead (weddings etc.).
   // The CURRENT month stays closed until after LAST_MINUTE_AFTER_DAY; then its free slots open up.
@@ -282,6 +283,7 @@ const CONFIG = {
 
   // Home visit (dolazak na adresu)
   HOME_MIN_DAYS_AHEAD: 14,               // only dates at least this many days from today
+  HOME_VISIT_HOURS: 3,                   // a home visit blocks this many hours in the calendar
   HOME_MAKEUP_PRICE: 30,                 // makeup price for a home visit
   HOME_LOCAL_CITIES: ['Beograd', 'Loznica'],
   HOME_LOCAL_TRAVEL: 60,                 // travel price inside the cities above
@@ -299,6 +301,8 @@ const CONFIG = {
   SEND_CUSTOMER_CONFIRMATION: true,      // email the customer a "we got it" note if they give an email
   SIGNATURE: "Marija's Makeup Studio",   // sign-off on the thank-you message
   SHEET_NAME: 'Bookings',
+  TIME_ZONE: 'Europe/Belgrade',          // server only: "now", dates in the sheet, e-mails
+  SPREADSHEET_ID: '',                    // server only: '' = the spreadsheet this script is attached to
 };
 
 // ---------------------------------------------------------------------------
@@ -326,22 +330,33 @@ function workDates_(y, m, cfg) {
   return out;
 }
 
-const CANCELLED_WORDS_ = ['cancelled', 'canceled', 'otkazano', 'otkazan', 'otkazana'];
-const BLOCKED_WORDS_ = ['blocked', 'blokirano', 'blokiran', 'zauzeto', 'slobodan dan'];
+/** Lower case, no accents: "Otkazala" -> "otkazala", "Đ" -> "dj". */
+function plainKey_(s) {
+  return String(s == null ? '' : s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'dj').trim();
+}
+// Same prefixes as apps-script/Podsetnici.gs, so both read a status the same way.
+function isCancelledStatus_(s) { return /^(otkaz|cancel)/.test(plainKey_(s)); }
+function isBlockedStatus_(s) { return /^(blok|block|zauzet|slobodan dan)/.test(plainKey_(s)); }
+function isHomeType_(s) { return /dolaz|adres|home/.test(plainKey_(s)); }
 
-/** Cleans up a row as typed in the sheet ("2026-12-3", "9:00", "all", "Otkazano", ...). */
-function normalizeRecord_(r) {
+/** Cleans up a row as typed in the sheet ("2026-12-3", "16.12.2026", "9:00", "all", "Otkazano", ...). */
+function normalizeRecord_(r, cfg) {
   let date = String(r.date || '').trim();
   const dm = date.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const de = date.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/);
   if (dm) date = ymd_(Number(dm[1]), Number(dm[2]), Number(dm[3]));
+  else if (de) date = ymd_(Number(de[3]), Number(de[2]), Number(de[1]));
   let time = String(r.time || '').trim().toUpperCase();
   const tm = time.match(/^(\d{1,2})(?::(\d{2}))?$/);
   if (tm) time = pad_(Number(tm[1])) + ':' + (tm[2] || '00');
   if (time === 'CEO DAN' || time === 'SVE') time = 'ALL';
   let status = String(r.status || '').trim().toLowerCase();
-  if (CANCELLED_WORDS_.indexOf(status) !== -1) status = 'cancelled';
-  else if (BLOCKED_WORDS_.indexOf(status) !== -1) status = 'blocked';
-  return { date: date, time: time, status: status };
+  if (isCancelledStatus_(status)) status = 'cancelled';
+  else if (isBlockedStatus_(status)) status = 'blocked';
+  // How many hours the row blocks: the sheet's "Trajanje (h)" if filled in, else 3 for a home visit, else 1.
+  let hours = Number(String(r.hours == null ? '' : r.hours).replace(',', '.'));
+  if (!(hours >= 1 && hours <= 24)) hours = cfg && isHomeType_(r.type) ? cfg.HOME_VISIT_HOURS : 1;
+  return { date: date, time: time, status: status, hours: Math.ceil(hours) };
 }
 
 /**
@@ -352,13 +367,13 @@ function buildSchedule_(now, records, cfg) {
   const booked = {};       // "date time" -> true
   const blocked = {};      // "date time" -> true
   const blockedDays = {};  // date -> true
-  records.map(normalizeRecord_).forEach(function (r) {
+  records.map(function (r) { return normalizeRecord_(r, cfg); }).forEach(function (r) {
     if (!r.date || r.status === 'cancelled') return;
-    if (r.status === 'blocked') {
-      if (r.time === 'ALL' || r.time === '') blockedDays[r.date] = true;
-      else blocked[r.date + ' ' + r.time] = true;
-    } else if (r.time) {
-      booked[r.date + ' ' + r.time] = true;
+    if (r.status === 'blocked' && (r.time === 'ALL' || r.time === '')) { blockedDays[r.date] = true; return; }
+    if (!/^\d{2}:00$/.test(r.time)) return;
+    // A row covers r.hours whole hours from its start (a home visit covers 3).
+    for (let h = Number(r.time.slice(0, 2)), i = 0; i < r.hours; i++) {
+      (r.status === 'blocked' ? blocked : booked)[r.date + ' ' + pad_(h + i) + ':00'] = true;
     }
   });
 
@@ -400,10 +415,22 @@ function buildSchedule_(now, records, cfg) {
       const disc = isCurrentMonth && discountActive;
       slots.push({ time: t, endTime: endTime_(t), price: disc ? discountPrice : fullPrice, discounted: disc });
     });
+    // A home visit can start at a free hour only when the next HOME_VISIT_HOURS hours are all free.
+    const free = {};
+    slots.forEach(function (s) { free[s.time] = true; });
+    slots.forEach(function (s) {
+      const start = Number(s.time.slice(0, 2)), end = start + cfg.HOME_VISIT_HOURS;
+      let ok = end <= cfg.CLOSE_HOUR;
+      for (let h = start; ok && h < end; h++) ok = !!free[pad_(h) + ':00'];
+      s.home = ok;
+      s.homeEnd = pad_(end) + ':00';
+    });
     return slots;
   }
   function addDay(dt, slots) {
-    days.push({ date: dt.date, y: dt.y, m: dt.m, d: dt.d, home: dayNumber_(dt.y, dt.m, dt.d) >= homeFrom, slots: slots });
+    const homeDate = dayNumber_(dt.y, dt.m, dt.d) >= homeFrom;
+    days.push({ date: dt.date, y: dt.y, m: dt.m, d: dt.d, slots: slots,
+      home: homeDate && slots.some(function (s) { return s.home; }) });
   }
 
   const days = [];
@@ -461,7 +488,10 @@ function priceBooking_(schedule, data, cfg) {
   if (!found) throw new Error('ERR_TAKEN');
   const b = Object.assign({}, data, { endTime: found.slot.endTime });
   if (data.type === 'home') {
-    if (!found.day.home) throw new Error('ERR_HOME_TOO_SOON');
+    if (data.date < schedule.homeFrom) throw new Error('ERR_HOME_TOO_SOON');
+    if (!found.slot.home) throw new Error('ERR_TAKEN');
+    b.endTime = found.slot.homeEnd;
+    b.hours = cfg.HOME_VISIT_HOURS;
     const q = travelQuote_(data.location, data.km, cfg);
     b.city = data.location === 'other' ? data.city : data.location;
     b.price = cfg.HOME_MAKEUP_PRICE;
@@ -473,6 +503,7 @@ function priceBooking_(schedule, data, cfg) {
     b.deposit = cfg.HOME_DEPOSIT;
   } else {
     b.price = found.slot.price;
+    b.hours = 1;
     b.discounted = found.slot.discounted;
     b.travel = 0; b.travelOpen = false; b.total = b.price; b.deposit = 0;
   }
@@ -490,7 +521,7 @@ function publicSchedule_(schedule, cfg) {
       openHour: cfg.OPEN_HOUR, closeHour: cfg.CLOSE_HOUR, cancelDays: cfg.CANCEL_FREE_DAYS,
     },
     home: {
-      minDays: cfg.HOME_MIN_DAYS_AHEAD, from: schedule.homeFrom, makeup: cfg.HOME_MAKEUP_PRICE,
+      minDays: cfg.HOME_MIN_DAYS_AHEAD, from: schedule.homeFrom, makeup: cfg.HOME_MAKEUP_PRICE, hours: cfg.HOME_VISIT_HOURS,
       localCities: cfg.HOME_LOCAL_CITIES, localTravel: cfg.HOME_LOCAL_TRAVEL,
       travel: cfg.HOME_TRAVEL_PRICE, includedKm: cfg.HOME_INCLUDED_KM, perKm: cfg.HOME_PRICE_PER_EXTRA_KM,
       deposit: cfg.HOME_DEPOSIT,
@@ -594,7 +625,7 @@ function bookingRows_(b, cfg, lang, forOwner) {
     rows.push([en ? 'Town / city' : 'Mesto', b.city + (b.km ? ' (~' + b.km + ' km)' : '')]);
     rows.push([en ? 'Address' : 'Adresa', b.address]);
   }
-  rows.push([en ? 'Makeup (1 hour)' : 'Šminkanje (1 sat)', money_(b.price) + (b.discounted ? (en ? ' (' + Math.round(cfg.DISCOUNT_RATE * 100) + '% off)' : ' (' + Math.round(cfg.DISCOUNT_RATE * 100) + '% popusta)') : '')]);
+  rows.push([home ? (en ? 'Makeup (' + cfg.HOME_VISIT_HOURS + ' hours)' : 'Šminkanje (' + cfg.HOME_VISIT_HOURS + ' sata)') : (en ? 'Makeup (1 hour)' : 'Šminkanje (1 sat)'), money_(b.price) + (b.discounted ? (en ? ' (' + Math.round(cfg.DISCOUNT_RATE * 100) + '% off)' : ' (' + Math.round(cfg.DISCOUNT_RATE * 100) + '% popusta)') : '')]);
   if (home) {
     rows.push([en ? 'Travel' : 'Dolazak', travelText_(b, cfg, lang)]);
     rows.push([en ? 'Total (estimate)' : 'Ukupno (okvirno)', (b.travelOpen ? (en ? 'from ' : 'od ') : '') + money_(b.total) + (b.extras === 'Yes' ? (en ? ' + extras' : ' + dodatno') : '')]);
@@ -624,7 +655,10 @@ function prettyPhone_(p) {
   const m = String(p).match(/^\+381(\d{2})(\d{3})(\d+)$/);
   return m ? '+381 ' + m[1] + ' ' + m[2] + ' ' + m[3] : p;
 }
+// ==== PRAVILA END ====
 
+// ---- Preview-only stand-in for the Google backend: used only when the page is NOT served by Apps Script ----
+var DEMO_MODE = !(window.google && window.google.script && window.google.script.run);
 var DEMO_ROWS = [];
 (function seed() {
   var t = new Date(), y = t.getFullYear(), m = t.getMonth() + 1;
@@ -641,13 +675,14 @@ var DEMO_API = {
   submitBooking: function (form) {
     var d = validateForm_(form, CONFIG);
     var b = priceBooking_(buildSchedule_(demoNow(), DEMO_ROWS, CONFIG), d, CONFIG);
-    DEMO_ROWS.push({ date: d.date, time: d.time, status: 'Na čekanju' });
+    DEMO_ROWS.push({ date: d.date, time: d.time, status: 'Na čekanju', type: d.type === 'home' ? 'Dolazak na adresu' : 'U studiju' });
     window.__lastBooking = b;
-    return { ok: true, date: b.date, time: b.time, endTime: b.endTime, type: b.type, price: b.price, discounted: b.discounted,
+    return { ok: true, date: b.date, time: b.time, endTime: b.endTime, hours: b.hours, type: b.type, price: b.price, discounted: b.discounted,
       travel: b.travel, travelOpen: b.travelOpen, total: b.total, deposit: b.deposit };
   }
 };
-var google = { script: { get run() {
+if (DEMO_MODE) {
+window.google = { script: { get run() {
   var ok, fail;
   var r = { withSuccessHandler: function (f) { ok = f; return r; }, withFailureHandler: function (f) { fail = f; return r; } };
   Object.keys(DEMO_API).forEach(function (k) { r[k] = function (a) { setTimeout(function () { try { ok(DEMO_API[k](a)); } catch (e) { fail(e); } }, 350); }; });
@@ -668,16 +703,19 @@ applyLang = function () {
   __applyLang();
   if (S.done && window.__lastBooking) window.showMail();
 };
+} else {
+  document.getElementById('demoNote').hidden = true;
+}
 
 var I18N = {
   sr: {
     intro: 'Predstavljamo', bio: 'Zakaži termin, oseti magiju', loading: 'Učitavanje slobodnih termina…',
-    sub: 'Šminkanje {price} / 1 sat · pon–sub {open}–{close}h',
+    sub: 'Šminkanje {price} / 1 sat · svaki dan {open}–{close}h',
     step1: 'Korak 1', step2: 'Korak 2', step3: 'Korak 3', step4: 'Korak 4', step5: 'Korak 5',
     whereTitle: 'Gde želite šminkanje?', typeStudio: 'U studiju', typeHome: 'Dolazak na adresu',
     studioSub: '{price} · 1 sat', homeSub: 'od {days} dana unapred', homeSubNone: 'trenutno nema slobodnih datuma',
     homeInfo: '<p><b>Dolazak na adresu</b> je moguć za termine najmanje {days} dana unapred (od {from}).</p>' +
-      '<ul><li>Šminkanje: <b>{makeup}</b></li><li>Dolazak u {local}: <b>{localTravel}</b></li>' +
+      '<ul><li>Šminkanje: <b>{makeup}</b> (Marija je kod vas do {hours} sata)</li><li>Dolazak u {local}: <b>{localTravel}</b></li>' +
       '<li>Dolazak u druga mesta, do {km} km u jednom smeru: <b>{travel}</b></li>' +
       '<li>Svaki kilometar preko {km} km: <b>+{perKm}/km</b></li><li>Dodatne stavke se naplaćuju posebno.</li></ul>' +
       '<p>Za dolazak na adresu potrebno je uplatiti <b>depozit od {deposit}</b>.</p>' +
@@ -697,7 +735,7 @@ var I18N = {
     addrTitle: 'Adresa dolaska', locLabel: 'Mesto', locOther: 'Drugo mesto', cityLabel: 'Naziv mesta',
     kmLabel: 'Udaljenost u jednom smeru (km)', kmHint: 'Do {km} km dolazak je {travel}, a svaki kilometar preko toga +{perKm}. Ako ne znate tačno, ostavite prazno i Marija će izračunati.',
     addrLabel: 'Ulica i broj, sprat / stan',
-    sService: 'Usluga', sDate: 'Datum', sTime: 'Vreme', sTimeHome: 'Vreme dolaska', sMakeup: 'Šminkanje (1 sat)', sTravel: 'Dolazak',
+    sService: 'Usluga', sDate: 'Datum', sTime: 'Vreme', sTimeHome: 'Vreme dolaska', sMakeup: 'Šminkanje (1 sat)', sMakeupHome: 'Šminkanje ({hours} sata)', sTravel: 'Dolazak',
     sTotal: 'Ukupno (okvirno)', sDeposit: 'Depozit', sExtras: 'Dodatno', sWishes: 'Vaše želje', sName: 'Ime', sCity: 'Mesto', sAddress: 'Adresa', sPhone: 'Telefon',
     pctOff: ' ({pct}% popusta)', extrasYes: 'Da, naplaćuje se posebno', from: 'od ', plusExtras: ' + dodatno',
     travelOpen: '{travel} do {km} km, +{perKm}/km preko toga', travelKm: ' (uklj. {n} km preko {km} km)', chooseCity: 'izaberite mesto',
@@ -733,12 +771,12 @@ var I18N = {
   },
   en: {
     intro: 'Introducing', bio: 'Book a date, feel the magic', loading: 'Loading available times…',
-    sub: 'Makeup {price} / 1 hour · Mon–Sat {open}:00–{close}:00',
+    sub: 'Makeup {price} / 1 hour · every day {open}:00–{close}:00',
     step1: 'Step 1', step2: 'Step 2', step3: 'Step 3', step4: 'Step 4', step5: 'Step 5',
     whereTitle: 'Where would you like your makeup done?', typeStudio: 'At the studio', typeHome: 'Home visit',
     studioSub: '{price} · 1 hour', homeSub: 'from {days} days ahead', homeSubNone: 'no free dates right now',
     homeInfo: '<p><b>Home visits</b> are available for dates at least {days} days ahead (from {from}).</p>' +
-      '<ul><li>Makeup: <b>{makeup}</b></li><li>Travel to {local}: <b>{localTravel}</b></li>' +
+      '<ul><li>Makeup: <b>{makeup}</b> (Marija stays up to {hours} hours)</li><li>Travel to {local}: <b>{localTravel}</b></li>' +
       '<li>Travel to other places, up to {km} km one way: <b>{travel}</b></li>' +
       '<li>Every km over {km} km: <b>+{perKm}/km</b></li><li>Extras are priced separately.</li></ul>' +
       '<p>Home visits require a <b>{deposit} deposit</b>.</p>' +
@@ -758,7 +796,7 @@ var I18N = {
     addrTitle: 'Visit address', locLabel: 'Town / city', locOther: 'Other place', cityLabel: 'Name of the place',
     kmLabel: 'One-way distance (km)', kmHint: "Up to {km} km travel is {travel}, and every km beyond that +{perKm}. If you're not sure, leave it empty and Marija will work it out.",
     addrLabel: 'Street and number, floor / flat',
-    sService: 'Service', sDate: 'Date', sTime: 'Time', sTimeHome: 'Arrival time', sMakeup: 'Makeup (1 hour)', sTravel: 'Travel',
+    sService: 'Service', sDate: 'Date', sTime: 'Time', sTimeHome: 'Arrival time', sMakeup: 'Makeup (1 hour)', sMakeupHome: 'Makeup ({hours} hours)', sTravel: 'Travel',
     sTotal: 'Total (estimate)', sDeposit: 'Deposit', sExtras: 'Extras', sWishes: 'Your wishes', sName: 'Name', sCity: 'Town / city', sAddress: 'Address', sPhone: 'Phone',
     pctOff: ' ({pct}% off)', extrasYes: 'Yes, priced separately', from: 'from ', plusExtras: ' + extras',
     travelOpen: '{travel} up to {km} km, +{perKm}/km beyond', travelKm: ' (incl. {n} km over {km} km)', chooseCity: 'choose a place',
@@ -858,9 +896,9 @@ function renderContact() {
   $('igName').textContent = '@' + c.instagram;
   $('sign').textContent = c.signature;
   $('contactBox').innerHTML = '<h3>' + esc(t('contactTitle')) + '</h3><p>' + esc(t('contactText')) + '</p><div class="links">' +
-    '<a class="wide" href="mailto:' + esc(c.email) + '">✉ ' + esc(c.email) + '</a>' +
-    '<a class="wide" href="tel:' + esc(tel) + '">☎ ' + esc(t('call')) + ' ' + esc(prettyPhone(c.phone)) + '</a>' +
-    '<a href="viber://chat?number=%2B' + esc(num) + '">Viber</a>' +
+    '<a class="wide" href="mailto:' + esc(c.email) + '" target="_top">✉ ' + esc(c.email) + '</a>' +
+    '<a class="wide" href="tel:' + esc(tel) + '" target="_top">☎ ' + esc(t('call')) + ' ' + esc(prettyPhone(c.phone)) + '</a>' +
+    '<a href="viber://chat?number=%2B' + esc(num) + '" target="_top">Viber</a>' +
     '<a href="https://wa.me/' + esc(num) + '" target="_blank" rel="noopener">WhatsApp</a></div>';
   $('foot').innerHTML = '<a href="https://instagram.com/' + encodeURIComponent(c.instagram) + '" target="_blank" rel="noopener">@' + esc(c.instagram) + '</a>';
 }
@@ -896,7 +934,7 @@ function renderStatic() {
   $('homeSub').textContent = anyHome ? t('homeSub', { days: h.minDays }) : t('homeSubNone');
   document.querySelector('[data-type="home"]').disabled = !anyHome;
   $('homeInfo').innerHTML = t('homeInfo', {
-    days: h.minDays, from: shortDate(h.from), makeup: money(h.makeup), local: h.localCities.join(t('and')),
+    days: h.minDays, from: shortDate(h.from), makeup: money(h.makeup), hours: h.hours, local: h.localCities.join(t('and')),
     localTravel: money(h.localTravel), km: h.includedKm, travel: money(h.travel), perKm: money(h.perKm), deposit: money(h.deposit),
   });
   show($('homeInfo'), S.type === 'home');
@@ -923,6 +961,7 @@ each('[data-type]', function (b) {
     S.type = b.getAttribute('data-type');
     each('[data-type]', function (x) { x.classList.toggle('sel', x === b); });
     if (S.date && !visibleDays().some(function (d) { return d.date === S.date; })) { S.date = null; S.slot = null; }
+    if (S.slot && S.type === 'home' && !S.slot.home) S.slot = null;
     renderStatic();
     renderCalendar();
     show($('dateCard'), true);
@@ -1015,11 +1054,12 @@ function renderSlots() {
   var day = S.byDate[S.date];
   $('timeTitle').textContent = t(S.type === 'home' ? 'timeTitleHome' : 'timeTitle', { date: prettyDate(S.date) });
   var wrap = $('slots'); wrap.innerHTML = '';
-  day.slots.forEach(function (s) {
+  var home = S.type === 'home';
+  day.slots.filter(function (s) { return !home || s.home; }).forEach(function (s) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip' + (S.slot && S.slot.time === s.time ? ' sel' : '');
     var deal = S.type !== 'home' && s.discounted;
-    b.innerHTML = s.time + '–' + s.endTime + '<small>' + money(slotPrice(s)) + (deal ? ' · ' + esc(t('dealWord')) : '') + '</small>';
+    b.innerHTML = s.time + '–' + (home ? s.homeEnd : s.endTime) + '<small>' + money(slotPrice(s)) + (deal ? ' · ' + esc(t('dealWord')) : '') + '</small>';
     b.onclick = function () {
       S.slot = s;
       Array.prototype.forEach.call(wrap.children, function (c) { c.classList.remove('sel'); });
@@ -1091,7 +1131,7 @@ function bookingRows(b, full) {
     rows.push([t('sCity'), b.city + (b.km ? ' (~' + b.km + ' km)' : '')]);
     rows.push([t('sAddress'), b.address]);
   }
-  rows.push([t('sMakeup'), b.price != null ? money(b.price) + (b.discounted ? t('pctOff', { pct: pct() }) : '') : '—']);
+  rows.push([home ? t('sMakeupHome', { hours: S.data.home.hours }) : t('sMakeup'), b.price != null ? money(b.price) + (b.discounted ? t('pctOff', { pct: pct() }) : '') : '—']);
   if (home) {
     var travel = b.travel == null ? t('chooseCity') : b.travelOpen
       ? t('travelOpen', { travel: money(b.travel), km: h.includedKm, perKm: money(h.perKm) })
@@ -1113,7 +1153,7 @@ function fillDl(dl, rows) {
   });
 }
 function currentBooking() {
-  var b = { type: S.type, date: S.date, time: S.slot && S.slot.time, endTime: S.slot && S.slot.endTime, extras: S.extras };
+  var b = { type: S.type, date: S.date, time: S.slot && S.slot.time, endTime: S.slot && (S.type === 'home' ? S.slot.homeEnd : S.slot.endTime), extras: S.extras };
   if (S.slot) { b.price = slotPrice(S.slot); b.discounted = S.type !== 'home' && S.slot.discounted; }
   if (S.type === 'home' && S.loc) {
     var q = travelQuote(S.loc, S.loc === 'other' ? kmValue() : 0);
