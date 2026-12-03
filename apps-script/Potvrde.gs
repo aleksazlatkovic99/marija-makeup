@@ -45,6 +45,12 @@ function ukljuciPotvrde() {
     if (t.getHandlerFunction() === 'naIzmenuStatusa') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('naIzmenuStatusa').forSpreadsheet(spreadsheet_()).onEdit().create();
+  // Every night the "Raspored" sheet drops the days that are over.
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'osveziRaspored') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('osveziRaspored').timeBased().everyDays(1).atHour(3).inTimezone(CONFIG.TIME_ZONE).create();
+  refreshOverview_();
   let calInfo = 'kalendar isključen';
   if (POT.CALENDAR) {
     const cal = potCalendar_();
@@ -163,6 +169,7 @@ function promeniStatusTermina(id, k, action) {
     lock.releaseLock();
   }
   const res = applyStatusEffects_(found.sheet, found.row);
+  refreshOverview_();
   const r = res.rec;
   const lines = [];
   lines.push(status === POT_CONFIRMED_ ? '<b>Termin je potvrđen.</b>' : '<b>Termin je otkazan.</b> Na sajtu je ponovo slobodan.');
@@ -189,10 +196,17 @@ function naIzmenuStatusa(e) {
     .filter(function (i) { return i != null; }).map(function (i) { return i + 1; });
   const c1 = e.range.getColumn();
   const c2 = e.range.getLastColumn();
-  if (!watched.some(function (c) { return c >= c1 && c <= c2; })) return;
-  clearScheduleCache_();
-  const last = Math.min(e.range.getLastRow(), sh.getLastRow());
-  for (let row = Math.max(2, e.range.getRow()); row <= last; row++) applyStatusEffects_(sh, row);
+  if (watched.some(function (c) { return c >= c1 && c <= c2; })) {
+    clearScheduleCache_();
+    const last = Math.min(e.range.getLastRow(), sh.getLastRow());
+    for (let row = Math.max(2, e.range.getRow()); row <= last; row++) applyStatusEffects_(sh, row);
+  }
+  refreshOverview_(); // any change (name, phone, ...) also shows on the "Raspored" sheet
+}
+
+/** Rebuilds the "Raspored" sheet (Raspored.gs) without ever breaking what called it. */
+function refreshOverview_() {
+  try { osveziRaspored(); } catch (e) { console.error('Raspored: ' + e); }
 }
 
 // ---------------------------------------------------------------------------
@@ -317,10 +331,12 @@ function sendStatusMail_(r, kind) {
 // ---------------------------------------------------------------------------
 
 function readRow_(sh, row, cols) {
-  const width = sh.getLastColumn();
-  const range = sh.getRange(row, 1, 1, width);
-  const v = range.getValues()[0];
-  const shown = range.getDisplayValues()[0];
+  const range = sh.getRange(row, 1, 1, sh.getLastColumn());
+  return rowObj_(cols, range.getValues()[0], range.getDisplayValues()[0]);
+}
+
+/** One sheet row (values + what Sheets shows) as a booking object. Also used by Raspored.gs. */
+function rowObj_(cols, v, shown) {
   const get = function (h) { const i = cols[plainKey_(h)]; return i == null ? '' : v[i]; };
   const show = function (h) { const i = cols[plainKey_(h)]; return i == null ? '' : String(shown[i]).trim(); };
   const rawDate = get('Datum');
@@ -349,6 +365,7 @@ function readRow_(sh, row, cols) {
     total: show('Ukupno'),
     deposit: show('Depozit'),
     lang: plainKey_(show('Jezik')) === 'en' ? 'en' : 'sr',
+    note: show('Beleška'),
     calendarId: show('Kalendar'),
     notified: show('Obavešteno'),
   };

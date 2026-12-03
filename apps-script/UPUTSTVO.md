@@ -12,6 +12,7 @@ Tako mejlovi stižu sa njenog Gmail-a, a tabela sa terminima je njena.
 | `Pravila.gs` | Apps Script | Podešavanja (cene, radno vreme, mejl…) i pravila zakazivanja. |
 | `Podsetnici.gs` | Apps Script | Svako jutro (8–9 h) šalje Mariji raspored za sutra i prekosutra, i izmene. |
 | `Potvrde.gs` | Apps Script | Dugmad „Potvrdi / Otkaži“ u mejlu, Google kalendar, mejl klijentkinji, boje u tabeli. |
+| `Raspored.gs` | Apps Script | List **Raspored**: budući termini grupisani po mesecima i danima. |
 | `index` (HTML) | Apps Script | Sama stranica (`index.html`). |
 
 Fajlove kopiraš sa GitHub-a: otvori fajl i klikni dugme **Copy raw file** (ikonica dva kvadratića gore desno).
@@ -75,6 +76,16 @@ Isključivanje: pokreni `iskljuciPodsetnike`.
 - Redovi u tabeli su obojeni: žuto Na čekanju, zeleno Potvrđeno, sivo Otkazano, ljubičasto Blokirano.
 
 Isključivanje automatike za izmene u tabeli: `iskljuciPotvrde` (dugmad u mejlu i dalje rade).
+
+## 6. List „Raspored“ (pregled po danima)
+
+1. **+ → Skripta**, nazovi je `Raspored` i nalepi `apps-script/Raspored.gs`. Zameni i `Code.gs` i `Potvrde.gs` novim verzijama (u `Potvrde` ponovo upiši `SITE_URL`).
+2. Pokreni **`ukljuciPotvrde`** još jednom.
+3. **Primeni → Upravljaj primenama → olovka → Nova verzija → Primeni.**
+
+U tabeli se pojavljuje list **Raspored**, prvi s leva: termini od danas nadalje, poređani po datumu i vremenu, grupisani po mesecima i danima, sa brojem termina za svaki dan. Otkazani termini se ne prikazuju. Instagram je link.
+
+List se pravi sam: posle svakog novog upita, svake izmene u listu Bookings, dugmeta Potvrdi / Otkaži i svake noći u 3 h. Ručno: meni **💄 Marija → Osveži raspored** (prvi put traži dozvolu). Izmene se ne rade u Rasporedu, nego u listu Bookings.
 
 ## Kada se nešto promeni u kodu
 

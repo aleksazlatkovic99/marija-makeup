@@ -7,9 +7,17 @@ const crypto = require('crypto');
 const assert = require('assert');
 
 const dir = path.join(__dirname, '..', 'apps-script');
-const SOURCES = ['Pravila.gs', 'Code.gs', 'Podsetnici.gs', 'Potvrde.gs'].map(function (f) { return fs.readFileSync(path.join(dir, f), 'utf8'); });
+const SOURCES = ['Pravila.gs', 'Code.gs', 'Podsetnici.gs', 'Potvrde.gs', 'Raspored.gs'].map(function (f) { return fs.readFileSync(path.join(dir, f), 'utf8'); });
 
 // ---------- fake Google services ----------
+// Formatting calls (colours, widths, fonts...) are accepted and ignored: any unknown method returns the object again.
+function chain(obj) {
+  const p = new Proxy(obj, { get: function (t, k) {
+    if (k in t || typeof k === 'symbol') return t[k];
+    return function () { return p; };
+  } });
+  return p;
+}
 function makeEnv(nowIso) {
   const RealDate = Date;
   const fixed = new RealDate(nowIso).getTime();
@@ -50,7 +58,7 @@ function makeEnv(nowIso) {
         }
         return out;
       };
-      return {
+      return chain({
         getValues: function () { return read(false); },
         getDisplayValues: function () { return read(true); },
         getValue: function () { return read(false)[0][0]; },
@@ -69,10 +77,11 @@ function makeEnv(nowIso) {
         getSheet: function () { return mkSheet(name); },
         getRow: function () { return r; }, getColumn: function () { return c; },
         getLastRow: function () { return r + nr - 1; }, getLastColumn: function () { return c + nc - 1; },
-      };
+      });
     }
-    return {
+    return chain({
       getName: function () { return name; },
+      clear: function () { s.rows = []; s.cf = []; },
       getLastRow: function () { return s.rows.length; },
       getLastColumn: function () { return width(); },
       getMaxRows: function () { return 1000; },
@@ -87,11 +96,12 @@ function makeEnv(nowIso) {
       appendRow: function (row) { s.rows.push(row.slice()); },
       setFrozenRows: function () {}, hideSheet: function () {},
       getParent: function () { return ss; },
-    };
+    });
   }
   const ss = {
     getSheetByName: function (n) { return sheets[n] ? mkSheet(n) : null; },
     insertSheet: function (n) { sheets[n] = { rows: [] }; return mkSheet(n); },
+    sheetOrder: function () { return Object.keys(sheets); },
     setSpreadsheetTimeZone: function () {},
   };
   const fmt = function (d, tz, f) {
@@ -106,6 +116,7 @@ function makeEnv(nowIso) {
     Logger: { log: function () {} },
     SpreadsheetApp: {
       getActive: function () { return ss; }, flush: function () {},
+      newRichTextValue: function () { return chain({ build: function () { return {}; } }); },
       newConditionalFormatRule: function () {
         const r = { fx: null }; const o = {
           whenFormulaSatisfied: function (f) { r.fx = f; return o; }, setBackground: function (c) { r.bg = c; return o; },
@@ -170,7 +181,7 @@ function makeEnv(nowIso) {
   };
   vm.createContext(ctx);
   // Apps Script puts every file in one global scope; run them as one script the same way.
-  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule: function () { return expandSchedule_(getSchedule()); }, rawSchedule: getSchedule, onEdit, doGet, promeniStatusTermina, naIzmenuStatusa, ukljuciPotvrde, actionToken_, bookingsSheet_, expandSchedule_, publicSchedule_, buildSchedule_, nowInZone_, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
+  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule: function () { return expandSchedule_(getSchedule()); }, rawSchedule: getSchedule, onEdit, doGet, promeniStatusTermina, naIzmenuStatusa, ukljuciPotvrde, actionToken_, bookingsSheet_, osveziRaspored, expandSchedule_, publicSchedule_, buildSchedule_, nowInZone_, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
   return { api: ctx.__api, sheets: sheets, mails: mails, cache: cacheStore, reads: function () { return sheetReads; },
     setLock: function (v) { lockFree = v; }, failMail: function (to) { failMailTo = to; },
     events: events, triggers: triggers, failCalendar: function (v) { failCalendar = v; },
@@ -550,6 +561,45 @@ test('rows typed by Marija (no ID) go to the calendar but no client e-mail is se
   assert.strictEqual(Object.keys(e.events).length, 1);
   assert.strictEqual(e.events['ev-1'].start.toISOString(), '2027-01-15T08:00:00.000Z');
   assert.strictEqual(e.mails.length, 0);
+});
+
+test('Raspored: upcoming appointments grouped by month and day, sorted, without cancelled or past ones', function () {
+  const e = makeEnv(NOW); e.api.ukljuciPotvrde();
+  e.api.submitBooking(form({ date: '2027-02-15', time: '12:00', name: 'Ana Anić', instagram: 'ana' }));
+  e.api.submitBooking(form({ date: '2027-01-20', time: '10:00', name: 'Mina Minić' }));
+  e.api.submitBooking(form({ date: '2027-02-15', time: '09:00', name: 'Jelena Jović' }));
+  const x = e.api.submitBooking(form({ date: '2027-02-15', time: '15:00', name: 'Otkazana Osoba' }));
+  e.api.promeniStatusTermina(x.id, e.api.actionToken_(x.id), 'otkazi');
+  const h = e.sheets.Bookings.rows[0];
+  const past = new Array(h.length).fill('');
+  past[h.indexOf('Datum')] = '2026-11-20'; past[h.indexOf('Vreme')] = '10:00'; past[h.indexOf('Ime i prezime')] = 'Prošla'; past[h.indexOf('Status')] = 'Potvrđeno';
+  e.sheets.Bookings.rows.push(past);
+  const block = new Array(h.length).fill('');
+  block[h.indexOf('Datum')] = '2027-02-15'; block[h.indexOf('Vreme')] = 'ALL'; block[h.indexOf('Status')] = 'Blokirano';
+  e.sheets.Bookings.rows.push(block);
+  assert.strictEqual(e.api.osveziRaspored(), 4);
+  const col = e.sheets.Raspored.rows.map(function (r) { return [r[0], r[1], r[3]].join(' | '); });
+  assert.deepStrictEqual(col.slice(2), [
+    'Vreme | Ime i prezime | Status',
+    'JANUAR 2027 |  | ',
+    'sreda, 20. januara 2027.  ·  1 termin |  | ',
+    '10:00–11:00 | Mina Minić | Na čekanju',
+    'FEBRUAR 2027 |  | ',
+    'ponedeljak, 15. februara 2027.  ·  2 termina |  | ',
+    'ceo dan | — blokirano — | Blokirano',
+    '09:00–10:00 | Jelena Jović | Na čekanju',
+    '12:00–13:00 | Ana Anić | Na čekanju',
+  ]);
+  assert.strictEqual(e.sheets.Raspored.rows[10][5], '@ana');
+});
+
+test('Raspored refreshes by itself: after a booking and after Potvrdi', function () {
+  const t = withBooking();
+  const statusOf = function () { return t.e.sheets.Raspored.rows.find(function (r) { return r[1] === 'Sara Petrović'; })[3]; };
+  assert.strictEqual(statusOf(), 'Na čekanju');
+  t.e.api.promeniStatusTermina(t.id, t.e.api.actionToken_(t.id), 'potvrdi');
+  assert.strictEqual(statusOf(), 'Potvrđeno');
+  assert.ok(t.e.triggers.some(function (x) { return x.getHandlerFunction() === 'osveziRaspored'; }), 'nightly refresh');
 });
 
 console.log('\n' + passed + ' tests passed');

@@ -6,6 +6,7 @@
  *   Pravila.gs     CONFIG + booking rules (generated from index.html, shared with the local preview)
  *   Podsetnici.gs  daily schedule e-mail for Marija (separate trigger, only reads the sheet)
  *   Potvrde.gs     confirm / cancel buttons, Google Calendar, e-mail to the client, row colours
+ *   Raspored.gs    the "Raspored" sheet: upcoming appointments grouped by day
  *   index          the page itself (index.html)
  *
  * Data: the "Bookings" sheet of the spreadsheet this script is attached to (or CONFIG.SPREADSHEET_ID).
@@ -91,6 +92,8 @@ function submitBooking(form) {
   // E-mails are sent after the slot is saved and the lock released. A failed e-mail never undoes a booking.
   safeMail_('Mariji', function () { sendOwnerMail_(b); }, b);
   if (b.email && CONFIG.SEND_CUSTOMER_CONFIRMATION) safeMail_('klijentkinji', function () { sendCustomerMail_(b); }, b);
+  // The "Raspored" overview sheet (Raspored.gs); a problem there never affects the booking.
+  try { osveziRaspored(); } catch (e) { console.error('Raspored: ' + e); }
 
   return { ok: true, id: b.id, date: b.date, time: b.time, endTime: b.endTime, hours: b.hours, type: b.type,
     price: b.price, discounted: b.discounted, travel: b.travel, travelOpen: b.travelOpen, total: b.total, deposit: b.deposit };
