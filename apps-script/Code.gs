@@ -5,6 +5,7 @@
  *   Code.gs        this file: shows the page, gives free times, takes booking requests, sends booking e-mails
  *   Pravila.gs     CONFIG + booking rules (generated from index.html, shared with the local preview)
  *   Podsetnici.gs  daily schedule e-mail for Marija (separate trigger, only reads the sheet)
+ *   Potvrde.gs     confirm / cancel buttons, Google Calendar, e-mail to the client, row colours
  *   index          the page itself (index.html)
  *
  * Data: the "Bookings" sheet of the spreadsheet this script is attached to (or CONFIG.SPREADSHEET_ID).
@@ -16,7 +17,7 @@
 const BOOKING_HEADERS_ = [
   'ID', 'Kreirano', 'Datum', 'Vreme', 'Trajanje (h)', 'Status', 'Usluga', 'Ime i prezime', 'Instagram',
   'Telefon', 'Email', 'Mesto', 'Adresa', 'Km', 'Želje', 'Cena šminke', 'Putni trošak', 'Ukupno',
-  'Depozit', 'Popust', 'Jezik', 'Beleška',
+  'Depozit', 'Popust', 'Jezik', 'Beleška', 'Kalendar', 'Obavešteno',
 ];
 const STATUS_VALUES_ = ['Na čekanju', 'Potvrđeno', 'Otkazano', 'Blokirano'];
 const NEW_STATUS_ = 'Na čekanju';
@@ -28,7 +29,9 @@ const SCHEDULE_CACHE_SECONDS_ = 120; // longest a visitor can see an outdated ca
 // Web app
 // ---------------------------------------------------------------------------
 
-function doGet() {
+function doGet(e) {
+  // Links behind the "Potvrdi" / "Otkaži" buttons in Marija's e-mail (Potvrde.gs).
+  if (e && e.parameter && e.parameter.termin) return statusPage_(e.parameter);
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('Marija Jezdimirović · Makeup studio')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
@@ -253,9 +256,9 @@ function sendOwnerMail_(b, prefix) {
   ].filter(String).join(' · ');
   const html = '<div style="font-family:Arial,sans-serif;color:#2e1b1b;max-width:560px">' +
     '<p><b>Novi upit preko sajta.</b> Status u tabeli: ' + NEW_STATUS_ + '.</p>' + rowsTable_(rows) +
-    (links ? '<p>' + links + '</p>' : '') +
-    '<p style="color:#7d6965;font-size:13px">Potvrdi klijentkinji termin, pa u tabeli promeni status u „Potvrđeno“. ' +
-    'Za otkazivanje upiši „Otkazano“: termin se odmah ponovo pojavljuje kao slobodan. ID: ' + escHtml_(b.id) + '</p></div>';
+    (links ? '<p>' + links + '</p>' : '') + actionButtonsHtml_(b.id) +
+    '<p style="color:#7d6965;font-size:13px">„Potvrdi“: termin ide u Google kalendar, a klijentkinji sam odlazi mejl da je potvrđen. ' +
+    '„Otkaži“: termin se na sajtu odmah ponovo oslobađa, a klijentkinja dobija mejl. Isto se dešava i kada status promeniš u tabeli. ID: ' + escHtml_(b.id) + '</p></div>';
   const opts = { htmlBody: html, name: 'Zakazivanje – ' + CONFIG.BUSINESS_NAME };
   if (b.email) opts.replyTo = b.email;
   MailApp.sendEmail(CONFIG.OWNER_EMAIL, (prefix || '') + ownerSubject_(b), rowsText_(rows), opts);

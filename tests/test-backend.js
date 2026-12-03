@@ -3,10 +3,11 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const crypto = require('crypto');
 const assert = require('assert');
 
 const dir = path.join(__dirname, '..', 'apps-script');
-const SOURCES = ['Pravila.gs', 'Code.gs', 'Podsetnici.gs'].map(function (f) { return fs.readFileSync(path.join(dir, f), 'utf8'); });
+const SOURCES = ['Pravila.gs', 'Code.gs', 'Podsetnici.gs', 'Potvrde.gs'].map(function (f) { return fs.readFileSync(path.join(dir, f), 'utf8'); });
 
 // ---------- fake Google services ----------
 function makeEnv(nowIso) {
@@ -22,6 +23,11 @@ function makeEnv(nowIso) {
   const cacheStore = {};
   let sheetReads = 0;
   let failMailTo = null;
+  const triggers = [];
+  const props = {};
+  const events = {};
+  let calendar = null;
+  let failCalendar = false;
 
   function mkSheet(name) {
     const s = sheets[name];
@@ -60,6 +66,9 @@ function makeEnv(nowIso) {
         },
         setNumberFormat: function () { return this; }, setDataValidation: function () { return this; },
         setFontWeight: function () { return this; },
+        getSheet: function () { return mkSheet(name); },
+        getRow: function () { return r; }, getColumn: function () { return c; },
+        getLastRow: function () { return r + nr - 1; }, getLastColumn: function () { return c + nc - 1; },
       };
     }
     return {
@@ -67,6 +76,9 @@ function makeEnv(nowIso) {
       getLastRow: function () { return s.rows.length; },
       getLastColumn: function () { return width(); },
       getMaxRows: function () { return 1000; },
+      getMaxColumns: function () { return 26; },
+      getConditionalFormatRules: function () { return (s.cf || []).slice(); },
+      setConditionalFormatRules: function (rules) { s.cf = rules; },
       getRange: function (a, b, c, d) {
         if (typeof a === 'string') return range(1, 1, 1, 1); // 'A1'
         return range(a, b, c, d);
@@ -94,6 +106,13 @@ function makeEnv(nowIso) {
     Logger: { log: function () {} },
     SpreadsheetApp: {
       getActive: function () { return ss; }, flush: function () {},
+      newConditionalFormatRule: function () {
+        const r = { fx: null }; const o = {
+          whenFormulaSatisfied: function (f) { r.fx = f; return o; }, setBackground: function (c) { r.bg = c; return o; },
+          setFontColor: function () { return o; }, setStrikethrough: function () { return o; }, setRanges: function () { return o; },
+          build: function () { return { bg: r.bg, getBooleanCondition: function () { return { getCriteriaValues: function () { return [r.fx]; } }; } }; },
+        }; return o;
+      },
       newDataValidation: function () { const o = { requireValueInList: function () { return o; }, setAllowInvalid: function () { return o; }, build: function () { return {}; } }; return o; },
     },
     CacheService: { getScriptCache: function () { return {
@@ -106,15 +125,55 @@ function makeEnv(nowIso) {
       if (failMailTo && to === failMailTo) throw new Error('Service invoked too many times');
       mails.push({ to: to, subject: subject, body: body, opts: opts });
     } },
-    Utilities: { formatDate: fmt, getUuid: function () { return 'abcd1234-0000'; } },
-    HtmlService: { createHtmlOutputFromFile: function () { const o = { setTitle: function () { return o; }, addMetaTag: function () { return o; } }; return o; } },
-    ScriptApp: { getProjectTriggers: function () { return []; }, newTrigger: function () { const o = {}; ['timeBased', 'atHour', 'nearMinute', 'everyDays', 'inTimezone'].forEach(function (k) { o[k] = function () { return o; }; }); o.create = function () {}; return o; } },
+    Utilities: {
+      formatDate: fmt, getUuid: function () { return 'abcd1234-0000'; },
+      computeHmacSha256Signature: function (v, key) { return Array.from(crypto.createHmac('sha256', key).update(v).digest()); },
+      base64EncodeWebSafe: function (bytes) { return Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'); },
+      // only 'yyyy-MM-dd H:mm' in Europe/Belgrade (winter, UTC+1) is needed
+      parseDate: function (str) { const m = str.match(/^(\d+)-(\d+)-(\d+) (\d+):(\d+)$/); return new RealDate(Date.UTC(+m[1], m[2] - 1, +m[3], m[4] - 1, +m[5])); },
+    },
+    HtmlService: {
+      createHtmlOutputFromFile: function () { const o = { kind: 'site', setTitle: function () { return o; }, addMetaTag: function () { return o; } }; return o; },
+      createHtmlOutput: function (html) { const o = { kind: 'page', html: html, setTitle: function () { return o; }, addMetaTag: function () { return o; } }; return o; },
+    },
+    ScriptApp: {
+      getService: function () { return { getUrl: function () { return 'https://script.google.com/macros/s/XYZ/exec'; } }; },
+      getProjectTriggers: function () { return triggers.slice(); },
+      deleteTrigger: function (t) { triggers.splice(triggers.indexOf(t), 1); },
+      newTrigger: function (fn) { const o = {}; ['timeBased', 'atHour', 'nearMinute', 'everyDays', 'inTimezone', 'forSpreadsheet', 'onEdit'].forEach(function (k) { o[k] = function () { return o; }; }); o.create = function () { triggers.push({ getHandlerFunction: function () { return fn; } }); }; return o; },
+    },
+    PropertiesService: { getScriptProperties: function () { return {
+      getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; },
+    }; } },
+    Session: { getEffectiveUser: function () { return { getEmail: function () { return 'pomocnik@gmail.com'; } }; } },
+    CalendarApp: {
+      Color: { PINK: 'pink' },
+      getCalendarById: function (id) { return calendar && calendar.getId() === id ? calendar : null; },
+      getCalendarsByName: function () { return calendar ? [calendar] : []; },
+      createCalendar: function (n) {
+        calendar = {
+          getId: function () { return 'cal-1'; }, getName: function () { return n; },
+          getEventById: function (id) { return events[id] || null; },
+          createEvent: function (title, start, end, opts) {
+            if (failCalendar) throw new Error('Calendar down');
+            const id = 'ev-' + (Object.keys(events).length + 1);
+            const ev = { title: title, start: start, end: end, opts: opts,
+              getId: function () { return id; }, deleteEvent: function () { delete events[id]; },
+              setTitle: function (t) { ev.title = t; }, setTime: function (a, b) { ev.start = a; ev.end = b; },
+              setDescription: function () {}, setLocation: function () {} };
+            events[id] = ev; return ev;
+          },
+        };
+        return calendar;
+      },
+    },
   };
   vm.createContext(ctx);
   // Apps Script puts every file in one global scope; run them as one script the same way.
-  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule: function () { return expandSchedule_(getSchedule()); }, rawSchedule: getSchedule, onEdit, expandSchedule_, publicSchedule_, buildSchedule_, nowInZone_, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
+  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule: function () { return expandSchedule_(getSchedule()); }, rawSchedule: getSchedule, onEdit, doGet, promeniStatusTermina, naIzmenuStatusa, ukljuciPotvrde, actionToken_, bookingsSheet_, expandSchedule_, publicSchedule_, buildSchedule_, nowInZone_, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
   return { api: ctx.__api, sheets: sheets, mails: mails, cache: cacheStore, reads: function () { return sheetReads; },
     setLock: function (v) { lockFree = v; }, failMail: function (to) { failMailTo = to; },
+    events: events, triggers: triggers, failCalendar: function (v) { failCalendar = v; },
     rows: function () { const r = sheets.Bookings.rows; const h = r[0]; return r.slice(1).map(function (x) { const o = {}; h.forEach(function (k, i) { o[k] = x[i]; }); return o; }); } };
 }
 
@@ -350,6 +409,147 @@ test('cache: repeat visits do not read the sheet; a booking or a manual edit ref
   e.api.onEdit({ range: { getSheet: function () { return { getName: function () { return 'Bookings'; } }; } } });
   day = e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-10'; });
   assert.ok(!day.slots.find(function (s) { return s.time === '09:00'; }).taken, 'cancel shows at once after the edit');
+});
+
+// ---------- Potvrde.gs: buttons, calendar, client e-mails, manual edits ----------
+
+function withBooking(f, now) {
+  const e = makeEnv(now || NOW); e.api.ukljuciPotvrde();
+  const res = e.api.submitBooking(form(f || { date: '2027-01-10', time: '09:00' }));
+  return { e: e, id: res.id };
+}
+function cellOf(e, id, header) {
+  const rows = e.sheets.Bookings.rows; const h = rows[0].indexOf(header);
+  const row = rows.find(function (r) { return r[0] === id; });
+  return row[h];
+}
+function editCell(e, id, header, value) {
+  const rows = e.sheets.Bookings.rows; const c = rows[0].indexOf(header) + 1;
+  const r = rows.findIndex(function (x) { return x[0] === id; }) + 1;
+  const sh = e.api.bookingsSheet_();
+  sh.getRange(r, c).setValue(value);
+  e.api.naIzmenuStatusa({ range: sh.getRange(r, c) });
+}
+function linkParams(html, action) {
+  const m = html.match(new RegExp('href="([^"]*akcija=' + action + ')"'));
+  const q = {}; m[1].replace(/&amp;/g, '&').split('?')[1].split('&').forEach(function (kv) { const p = kv.split('='); q[p[0]] = decodeURIComponent(p[1]); });
+  return q;
+}
+
+test('ukljuciPotvrde: new columns, row colours and one trigger, also when run twice', function () {
+  const e = makeEnv(NOW);
+  e.api.ukljuciPotvrde(); e.api.ukljuciPotvrde();
+  const h = e.sheets.Bookings.rows[0];
+  assert.ok(h.indexOf('Kalendar') > -1 && h.indexOf('Obavešteno') > -1);
+  assert.strictEqual(e.sheets.Bookings.cf.length, 4, 'colour rules not duplicated');
+  assert.ok(e.sheets.Bookings.cf.some(function (r) { return r.getBooleanCondition().getCriteriaValues()[0] === '=$F2="Potvrđeno"'; }));
+  assert.strictEqual(e.triggers.filter(function (t) { return t.getHandlerFunction() === 'naIzmenuStatusa'; }).length, 1);
+});
+
+test('Marija\'s e-mail has Potvrdi / Otkaži buttons that open the booking page; wrong code is refused', function () {
+  const t = withBooking();
+  const owner = t.e.mails.find(function (m) { return m.to === 'marijajmakeup@gmail.com'; });
+  assert.ok(owner.opts.htmlBody.indexOf('Potvrdi termin') > -1);
+  const q = linkParams(owner.opts.htmlBody, 'potvrdi');
+  assert.strictEqual(q.termin, t.id);
+  const page = t.e.api.doGet({ parameter: q });
+  assert.strictEqual(page.kind, 'page');
+  assert.ok(page.html.indexOf('Sara Petrović') > -1 && page.html.indexOf('Da, potvrdi termin') > -1);
+  assert.ok(t.e.api.doGet({ parameter: { termin: t.id, k: 'pogresno', akcija: 'potvrdi' } }).html.indexOf('nije ispravan') > -1);
+  assert.strictEqual(t.e.api.doGet({ parameter: {} }).kind, 'site');
+  assert.strictEqual(cellOf(t.e, t.id, 'Status'), 'Na čekanju', 'opening the page changes nothing');
+  assert.ok(/Link nije ispravan/.test(err(function () { t.e.api.promeniStatusTermina(t.id, 'pogresno', 'potvrdi'); })));
+});
+
+test('Potvrdi: status, calendar event with Marija invited, one e-mail to the client', function () {
+  const t = withBooking();
+  const k = t.e.api.actionToken_(t.id);
+  const before = t.e.mails.length;
+  const r = t.e.api.promeniStatusTermina(t.id, k, 'potvrdi');
+  assert.strictEqual(cellOf(t.e, t.id, 'Status'), 'Potvrđeno');
+  const ev = t.e.events[cellOf(t.e, t.id, 'Kalendar')];
+  assert.ok(ev, 'event saved');
+  assert.strictEqual(ev.start.toISOString(), '2027-01-10T08:00:00.000Z', '09:00 Belgrade');
+  assert.strictEqual(ev.end - ev.start, 3600000);
+  assert.strictEqual(ev.opts.guests, 'marijajmakeup@gmail.com');
+  const mail = t.e.mails[before];
+  assert.strictEqual(t.e.mails.length, before + 1);
+  assert.strictEqual(mail.to, 'sara@example.com');
+  assert.ok(/potvrđen/.test(mail.subject));
+  assert.strictEqual(cellOf(t.e, t.id, 'Obavešteno'), 'Potvrđeno');
+  assert.ok(/dodat u Google kalendar/.test(r.html));
+  t.e.api.promeniStatusTermina(t.id, k, 'potvrdi');
+  assert.strictEqual(t.e.mails.length, before + 1, 'second tap sends nothing new');
+  assert.strictEqual(Object.keys(t.e.events).length, 1);
+});
+
+test('Otkaži: slot free again, event removed, client told; confirming again later checks for a clash', function () {
+  const t = withBooking();
+  const k = t.e.api.actionToken_(t.id);
+  t.e.api.promeniStatusTermina(t.id, k, 'potvrdi');
+  t.e.api.promeniStatusTermina(t.id, k, 'otkazi');
+  assert.strictEqual(cellOf(t.e, t.id, 'Status'), 'Otkazano');
+  assert.strictEqual(Object.keys(t.e.events).length, 0);
+  assert.strictEqual(cellOf(t.e, t.id, 'Kalendar'), '');
+  const last = t.e.mails[t.e.mails.length - 1];
+  assert.ok(/otkazan/.test(last.subject) && last.body.indexOf('/exec') > -1, 'link to choose another time');
+  const day = t.e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-10'; });
+  assert.ok(!day.slots.find(function (s) { return s.time === '09:00'; }).taken);
+  t.e.api.submitBooking(form({ date: '2027-01-10', time: '09:00', name: 'Jelena Jović', email: 'j@example.com' }));
+  assert.ok(/već postoji drugi termin/.test(err(function () { t.e.api.promeniStatusTermina(t.id, k, 'potvrdi'); })));
+  assert.strictEqual(cellOf(t.e, t.id, 'Status'), 'Otkazano');
+});
+
+test('status changed by hand in the sheet does the same; moving the time moves the event, no extra e-mail', function () {
+  const t = withBooking();
+  const before = t.e.mails.length;
+  editCell(t.e, t.id, 'Status', 'Potvrđeno');
+  assert.strictEqual(t.e.mails.length, before + 1);
+  let ev = t.e.events[cellOf(t.e, t.id, 'Kalendar')];
+  assert.ok(ev);
+  editCell(t.e, t.id, 'Vreme', '11:00');
+  ev = t.e.events[cellOf(t.e, t.id, 'Kalendar')];
+  assert.strictEqual(ev.start.toISOString(), '2027-01-10T10:00:00.000Z');
+  assert.strictEqual(t.e.mails.length, before + 1);
+  editCell(t.e, t.id, 'Ime i prezime', 'Sara P.'); // other columns: nothing happens
+  assert.strictEqual(t.e.mails.length, before + 1);
+  editCell(t.e, t.id, 'Status', 'Na čekanju');
+  assert.strictEqual(Object.keys(t.e.events).length, 0, 'back to waiting: out of the calendar');
+});
+
+test('home visit: 3-hour event at the address; English client gets an English e-mail', function () {
+  const t = withBooking(Object.assign({}, HOME, { date: '2027-02-20', time: '10:00', lang: 'en' }));
+  t.e.api.promeniStatusTermina(t.id, t.e.api.actionToken_(t.id), 'potvrdi');
+  const ev = t.e.events[cellOf(t.e, t.id, 'Kalendar')];
+  assert.strictEqual(ev.end - ev.start, 3 * 3600000);
+  assert.ok(ev.opts.location.indexOf('Knez Mihailova 5') > -1);
+  assert.ok(/dolazak na adresu/.test(ev.title));
+  const last = t.e.mails[t.e.mails.length - 1];
+  assert.ok(/confirmed/.test(last.subject) && /deposit/.test(last.body));
+});
+
+test('calendar failure: status and client e-mail still go through, problem is written to the sheet', function () {
+  const t = withBooking();
+  t.e.failCalendar(true);
+  const r = t.e.api.promeniStatusTermina(t.id, t.e.api.actionToken_(t.id), 'potvrdi');
+  assert.strictEqual(cellOf(t.e, t.id, 'Status'), 'Potvrđeno');
+  assert.ok(/potvrđen/.test(t.e.mails[t.e.mails.length - 1].subject));
+  assert.ok(/kalendar nije uspeo/.test(r.html));
+  assert.strictEqual(t.e.sheets['Mejl greške'].rows[1][1], 'kalendar');
+});
+
+test('rows typed by Marija (no ID) go to the calendar but no client e-mail is sent', function () {
+  const e = makeEnv(NOW); e.api.ukljuciPotvrde();
+  const h = e.sheets.Bookings.rows[0];
+  const row = new Array(h.length).fill('');
+  row[h.indexOf('Datum')] = '15.1.2027'; row[h.indexOf('Vreme')] = '9'; row[h.indexOf('Ime i prezime')] = 'Mina';
+  row[h.indexOf('Email')] = 'mina@example.com'; row[h.indexOf('Status')] = 'Potvrđeno';
+  e.sheets.Bookings.rows.push(row);
+  const sh = e.api.bookingsSheet_();
+  e.api.naIzmenuStatusa({ range: sh.getRange(2, h.indexOf('Status') + 1) });
+  assert.strictEqual(Object.keys(e.events).length, 1);
+  assert.strictEqual(e.events['ev-1'].start.toISOString(), '2027-01-15T08:00:00.000Z');
+  assert.strictEqual(e.mails.length, 0);
 });
 
 console.log('\n' + passed + ' tests passed');

@@ -11,6 +11,7 @@ Tako mejlovi stižu sa njenog Gmail-a, a tabela sa terminima je njena.
 | `Code.gs` | Apps Script | Prikazuje sajt, daje slobodne termine, upisuje upit, šalje mejl Mariji i klijentkinji. |
 | `Pravila.gs` | Apps Script | Podešavanja (cene, radno vreme, mejl…) i pravila zakazivanja. |
 | `Podsetnici.gs` | Apps Script | Svako jutro (8–9 h) šalje Mariji raspored za sutra i prekosutra, i izmene. |
+| `Potvrde.gs` | Apps Script | Dugmad „Potvrdi / Otkaži“ u mejlu, Google kalendar, mejl klijentkinji, boje u tabeli. |
 | `index` (HTML) | Apps Script | Sama stranica (`index.html`). |
 
 Fajlove kopiraš sa GitHub-a: otvori fajl i klikni dugme **Copy raw file** (ikonica dva kvadratića gore desno).
@@ -58,6 +59,23 @@ Link stavi u Instagram bio. Google iznad stranice prikazuje traku „Ovu aplikac
 
 Isključivanje: pokreni `iskljuciPodsetnike`.
 
+## 5. Potvrde jednim klikom i Google kalendar
+
+1. **+ → Skripta**, nazovi je `Potvrde` i nalepi `apps-script/Potvrde.gs`. Zameni i ceo `Code.gs` novom verzijom.
+2. U `Potvrde`, u redu `SITE_URL: ''`, između navodnika nalepi adresu sajta (onu što se završava sa `/exec`). Sačuvaj.
+3. Pokreni **`ukljuciPotvrde`** i dozvoli pristup (sada traži i Google kalendar).
+4. **Primeni → Upravljaj primenama → olovka → Nova verzija → Primeni.**
+
+Šta se dešava posle toga:
+- U mejlu o novom upitu Marija ima dugmad **✅ Potvrdi termin** i **❌ Otkaži**. Klikne dugme, pa na stranici koja se otvori još jednom potvrdi.
+- **Potvrđeno:** termin ide u Google kalendar „Marija – termini“ (Marija dobija pozivnicu, pa ga vidi u svom kalendaru), a klijentkinji stiže mejl „Vaš termin je potvrđen“.
+- **Otkazano:** termin nestaje iz kalendara i na sajtu je ponovo slobodan, a klijentkinji stiže mejl sa linkom da izabere drugi termin.
+- Isto se dešava kada Marija promeni status ručno u tabeli. Kad joj u tabeli promeni datum ili vreme, pomera se i događaj u kalendaru.
+- Klijentkinja dobija svaki mejl samo jednom (kolona **Obavešteno**). Redovi koje Marija upiše sama idu u kalendar, ali se mejl ne šalje.
+- Redovi u tabeli su obojeni: žuto Na čekanju, zeleno Potvrđeno, sivo Otkazano, ljubičasto Blokirano.
+
+Isključivanje automatike za izmene u tabeli: `iskljuciPotvrde` (dugmad u mejlu i dalje rade).
+
 ## Kada se nešto promeni u kodu
 
 Posle svake promene fajlova u Apps Script-u: **Primeni → Upravljaj primenama → olovka → Verzija: Nova verzija → Primeni**.
@@ -67,7 +85,7 @@ Cene, radno vreme, mejl i ostala podešavanja menjaju se u `CONFIG`, na vrhu faj
 
 ## Kako Marija koristi tabelu
 
-- **Novi upit** stiže kao red sa statusom **Na čekanju**. Kada ga potvrdi klijentkinji, promeni status u **Potvrđeno**.
+- **Novi upit** stiže kao red sa statusom **Na čekanju**. Najlakše: dugme **Potvrdi termin** u mejlu. Može i ručno, statusom **Potvrđeno** u tabeli.
 - **Otkazivanje:** status **Otkazano**. Termin odmah ponovo postaje slobodan na sajtu.
 - **Slobodan dan:** novi red sa `Datum` npr. `2027-01-20`, `Vreme` = `ALL` i `Status` = `Blokirano`.
 - **Blokiran jedan sat:** isto, samo sa vremenom, npr. `14:00`. Za više sati upiše se broj u `Trajanje (h)`.
@@ -91,5 +109,5 @@ Cene, radno vreme, mejl i ostala podešavanja menjaju se u `CONFIG`, na vrhu faj
 
 ## Ograničenja
 
-- Običan Gmail nalog može preko skripte da pošalje **oko 100 mejlova dnevno**. Jedan upit troši 2, a podsetnik 1. To je dovoljno za oko 45 upita dnevno.
+- Običan Gmail nalog može preko skripte da pošalje **oko 100 mejlova dnevno**. Jedan upit troši 2, potvrda ili otkazivanje 1, a podsetnik 1. To je dovoljno za oko 30 upita dnevno.
 - Ako neko pokuša da zakaže termin koji je drugi upravo uzeo, dobija poruku da je termin zauzet. Zaključavanje sprečava dvostruko zakazivanje.
