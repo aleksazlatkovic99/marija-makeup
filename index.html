@@ -534,9 +534,53 @@ function publicSchedule_(schedule, cfg) {
     },
     contact: publicContact_(cfg),
     months: schedule.months,
-    days: schedule.days,
+    days: compactDays_(schedule.days, cfg),
     discount: schedule.discount,
   };
+}
+
+/*
+ * The page gets one short string per day instead of an object per hour (about 10x less data).
+ * One letter per hour from OPEN_HOUR: h = free (a home visit also fits), f = free, x = taken, . = not offered.
+ */
+function compactDays_(days, cfg) {
+  const out = {};
+  days.forEach(function (day) {
+    const by = {};
+    day.slots.forEach(function (s) { by[s.time] = s; });
+    let code = '';
+    for (let h = cfg.OPEN_HOUR; h < cfg.CLOSE_HOUR; h++) {
+      const s = by[pad_(h) + ':00'];
+      code += !s ? '.' : s.taken ? 'x' : s.home ? 'h' : 'f';
+    }
+    out[day.date] = code;
+  });
+  return out;
+}
+
+/** Turns the compact schedule back into days/slots, the same shape buildSchedule_ makes. Used by the page. */
+function expandSchedule_(data) {
+  if (Array.isArray(data.days)) return data;
+  const open = data.business.openHour, hours = data.home.hours;
+  const disc = {};
+  data.months.forEach(function (mo) { if (mo.discounted) disc[mo.y + '-' + pad_(mo.m)] = true; });
+  const days = Object.keys(data.days).sort().map(function (date) {
+    const p = date.split('-').map(Number), code = data.days[date];
+    const d = !!disc[date.slice(0, 7)];
+    const slots = [];
+    for (let i = 0; i < code.length; i++) {
+      const c = code[i], h = open + i;
+      if (c === '.') continue;
+      const s = { time: pad_(h) + ':00', endTime: pad_(h + 1) + ':00', home: c === 'h', homeEnd: pad_(h + hours) + ':00' };
+      if (c === 'x') s.taken = true;
+      else { s.price = d ? data.discount.price : data.business.price; s.discounted = d; }
+      slots.push(s);
+    }
+    const free = slots.filter(function (s) { return !s.taken; }).length;
+    return { date: date, y: p[0], m: p[1], d: p[2], slots: slots, free: free,
+      home: date >= data.home.from && slots.some(function (s) { return s.home; }) };
+  });
+  return Object.assign({}, data, { days: days });
 }
 
 /** Errors are codes (ERR_...); the page shows them in the customer's language. */
@@ -919,6 +963,7 @@ function load() {
 }
 
 function render(data) {
+  data = expandSchedule_(data);
   S.data = data; S.byDate = {}; S.date = null; S.month = null; S.slot = null; S.done = null;
   if (data.contact) CONTACT = data.contact;
   data.days.forEach(function (d) { S.byDate[d.date] = d; });
@@ -1062,6 +1107,7 @@ function renderSlots() {
   var wrap = $('slots'); wrap.innerHTML = '';
   var home = S.type === 'home';
   day.slots.forEach(function (s) {
+    if (home && Number(s.homeEnd.slice(0, 2)) > S.data.business.closeHour) return; // would end after closing
     var off = home ? !s.home : !!s.taken;
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip' + (S.slot && S.slot.time === s.time ? ' sel' : '');

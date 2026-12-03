@@ -19,6 +19,8 @@ function makeEnv(nowIso) {
   const sheets = {}; // name -> { rows: [][], formats }
   const mails = [];
   let lockFree = true;
+  const cacheStore = {};
+  let sheetReads = 0;
   let failMailTo = null;
 
   function mkSheet(name) {
@@ -69,7 +71,7 @@ function makeEnv(nowIso) {
         if (typeof a === 'string') return range(1, 1, 1, 1); // 'A1'
         return range(a, b, c, d);
       },
-      getDataRange: function () { return range(1, 1, Math.max(s.rows.length, 1), Math.max(width(), 1)); },
+      getDataRange: function () { sheetReads++; return range(1, 1, Math.max(s.rows.length, 1), Math.max(width(), 1)); },
       appendRow: function (row) { s.rows.push(row.slice()); },
       setFrozenRows: function () {}, hideSheet: function () {},
       getParent: function () { return ss; },
@@ -94,6 +96,11 @@ function makeEnv(nowIso) {
       getActive: function () { return ss; }, flush: function () {},
       newDataValidation: function () { const o = { requireValueInList: function () { return o; }, setAllowInvalid: function () { return o; }, build: function () { return {}; } }; return o; },
     },
+    CacheService: { getScriptCache: function () { return {
+      get: function (k) { return cacheStore[k] || null; },
+      put: function (k, v) { if (v.length > 100000) throw new Error('Argument too large'); cacheStore[k] = v; },
+      remove: function (k) { delete cacheStore[k]; },
+    }; } },
     LockService: { getScriptLock: function () { return { tryLock: function () { return lockFree; }, releaseLock: function () {} }; } },
     MailApp: { sendEmail: function (to, subject, body, opts) {
       if (failMailTo && to === failMailTo) throw new Error('Service invoked too many times');
@@ -105,8 +112,8 @@ function makeEnv(nowIso) {
   };
   vm.createContext(ctx);
   // Apps Script puts every file in one global scope; run them as one script the same way.
-  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
-  return { api: ctx.__api, sheets: sheets, mails: mails,
+  vm.runInContext(SOURCES.join('\n;\n') + '\n;this.__api = { getSchedule: function () { return expandSchedule_(getSchedule()); }, rawSchedule: getSchedule, onEdit, expandSchedule_, publicSchedule_, buildSchedule_, nowInZone_, submitBooking, podesiTabelu, testirajMejlove, proveriTermine, podSend_, CONFIG, now: function () { return new Date(); } };', ctx);
+  return { api: ctx.__api, sheets: sheets, mails: mails, cache: cacheStore, reads: function () { return sheetReads; },
     setLock: function (v) { lockFree = v; }, failMail: function (to) { failMailTo = to; },
     rows: function () { const r = sheets.Bookings.rows; const h = r[0]; return r.slice(1).map(function (x) { const o = {}; h.forEach(function (k, i) { o[k] = x[i]; }); return o; }); } };
 }
@@ -297,6 +304,52 @@ test('taken times stay in the list (marked taken), free ones are bookable, a ful
   assert.ok(!('price' in day.slots[0]), 'no price or client data on a taken slot');
   assert.strictEqual(day.free, 9);
   assert.strictEqual(err(function () { e.api.submitBooking(form({ name: 'Ana', date: '2027-01-10', time: '08:00' })); }), 'ERR_TAKEN');
+});
+
+test('compact schedule: small, and the page rebuilds exactly the same days and slots', function () {
+  const e = makeEnv('2026-12-16T08:00:00Z'); e.api.podesiTabelu();
+  e.api.submitBooking(form({ date: '2026-12-20', time: '10:00' }));
+  e.api.submitBooking(form(Object.assign({ name: 'Lora', date: '2027-01-12', time: '12:00' }, HOME)));
+  e.sheets.Bookings.rows.push(['', '', '2027-01-11', 'ALL', '', 'Blokirano']);
+  e.sheets.Bookings.rows.push(['', '', '2027-01-13', '15:00', '2', 'Blokirano']);
+  const raw = e.api.rawSchedule();
+  const kb = JSON.stringify(raw).length / 1024;
+  assert.ok(kb < 30, 'payload should be small, is ' + kb.toFixed(0) + ' KB');
+  // Same answer as the full schedule the server uses for booking
+  const full = e.api.buildSchedule_(e.api.nowInZone_(), [], e.api.CONFIG); // shape reference
+  const real = e.api.buildSchedule_(e.api.nowInZone_(), e.sheets.Bookings.rows.slice(1).map(function (r) {
+    return { date: r[2], time: r[3], hours: r[4], status: r[5], type: r[6] }; }), e.api.CONFIG);
+  const back = e.api.expandSchedule_(JSON.parse(JSON.stringify(raw)));
+  assert.ok(full.days.length > 300);
+  assert.strictEqual(back.days.length, real.days.length);
+  real.days.forEach(function (d, i) {
+    const b = back.days[i];
+    assert.strictEqual(b.date, d.date); assert.strictEqual(b.home, d.home); assert.strictEqual(b.free, d.free);
+    assert.strictEqual(b.slots.length, d.slots.length, d.date);
+    d.slots.forEach(function (s, j) {
+      const t = b.slots[j];
+      ['time', 'endTime', 'home'].forEach(function (k) { assert.strictEqual(t[k], s[k], d.date + ' ' + s.time + ' ' + k); });
+      assert.strictEqual(!!t.taken, !!s.taken, d.date + ' ' + s.time + ' taken');
+      if (!s.taken) { assert.strictEqual(t.price, s.price); assert.strictEqual(t.discounted, s.discounted); }
+      if (s.home) assert.strictEqual(t.homeEnd, s.homeEnd);
+    });
+  });
+});
+
+test('cache: repeat visits do not read the sheet; a booking or a manual edit refreshes it', function () {
+  const e = makeEnv(NOW); e.api.podesiTabelu();
+  e.api.rawSchedule();
+  const n = e.reads();
+  e.api.rawSchedule(); e.api.rawSchedule();
+  assert.strictEqual(e.reads(), n, 'served from cache');
+  e.api.submitBooking(form({ date: '2027-01-10', time: '09:00' }));
+  let day = e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-10'; });
+  assert.ok(day.slots.find(function (s) { return s.time === '09:00'; }).taken, 'new booking shows at once');
+  const statusCol = e.sheets.Bookings.rows[0].indexOf('Status');
+  e.sheets.Bookings.rows[1][statusCol] = 'Otkazano';
+  e.api.onEdit({ range: { getSheet: function () { return { getName: function () { return 'Bookings'; } }; } } });
+  day = e.api.getSchedule().days.find(function (d) { return d.date === '2027-01-10'; });
+  assert.ok(!day.slots.find(function (s) { return s.time === '09:00'; }).taken, 'cancel shows at once after the edit');
 });
 
 console.log('\n' + passed + ' tests passed');

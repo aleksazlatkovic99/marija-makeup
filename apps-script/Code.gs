@@ -21,6 +21,8 @@ const BOOKING_HEADERS_ = [
 const STATUS_VALUES_ = ['Na čekanju', 'Potvrđeno', 'Otkazano', 'Blokirano'];
 const NEW_STATUS_ = 'Na čekanju';
 const MAIL_ERRORS_SHEET_ = 'Mejl greške';
+const SCHEDULE_CACHE_KEY_ = 'schedule-v2';
+const SCHEDULE_CACHE_SECONDS_ = 120; // longest a visitor can see an outdated calendar if the sheet changes another way
 
 // ---------------------------------------------------------------------------
 // Web app
@@ -32,9 +34,33 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
-/** Called by the page: free times for the calendar. */
+/**
+ * Called by the page: free times for the calendar.
+ * The answer is kept in Google's cache for SCHEDULE_CACHE_SECONDS, so most visitors don't wait for the sheet to be read.
+ * The cache is cleared on every new booking and whenever someone edits the Bookings sheet (onEdit below).
+ */
 function getSchedule() {
-  return publicSchedule_(buildSchedule_(nowInZone_(), readRecords_(), CONFIG), CONFIG);
+  const cache = scheduleCache_();
+  const hit = cache && cache.get(SCHEDULE_CACHE_KEY_);
+  if (hit) return JSON.parse(hit);
+  const data = publicSchedule_(buildSchedule_(nowInZone_(), readRecords_(), CONFIG), CONFIG);
+  if (cache) {
+    try { cache.put(SCHEDULE_CACHE_KEY_, JSON.stringify(data), SCHEDULE_CACHE_SECONDS_); } catch (e) { /* too big or cache down: just skip */ }
+  }
+  return data;
+}
+
+/** Runs by itself whenever someone edits the spreadsheet by hand (e.g. Marija sets "Otkazano"). */
+function onEdit(e) {
+  if (!e || !e.range || e.range.getSheet().getName() === CONFIG.SHEET_NAME) clearScheduleCache_();
+}
+
+function scheduleCache_() {
+  try { return CacheService.getScriptCache(); } catch (e) { return null; }
+}
+function clearScheduleCache_() {
+  const cache = scheduleCache_();
+  if (cache) { try { cache.remove(SCHEDULE_CACHE_KEY_); } catch (e) { /* nothing cached */ } }
 }
 
 /** Called by the page when a client sends a request. Errors are ERR_ codes the page translates. */
@@ -54,6 +80,7 @@ function submitBooking(form) {
     b.id = 'B-' + b.date.replace(/-/g, '') + '-' + b.time.slice(0, 2) + '-' + Utilities.getUuid().slice(0, 4);
     appendBooking_(b);
     SpreadsheetApp.flush();
+    clearScheduleCache_();
   } finally {
     lock.releaseLock();
   }
@@ -110,7 +137,7 @@ function testirajMejlove() {
 
 /** Shows in the log what the page would get right now: how many free days per month. Nothing is changed. */
 function proveriTermine() {
-  const s = getSchedule();
+  const s = expandSchedule_(getSchedule());
   const per = {};
   s.days.forEach(function (d) { const k = d.y + '-' + pad_(d.m); per[k] = (per[k] || 0) + 1; });
   Logger.log('Sada (' + CONFIG.TIME_ZONE + '): ' + JSON.stringify(nowInZone_()));
