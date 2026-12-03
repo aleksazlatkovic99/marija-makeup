@@ -201,6 +201,7 @@ function buildSchedule_(now, records, cfg) {
     months: months,
     days: days,
     discount: { active: discountActive && months.some(function (mo) { return mo.lastMinute; }), rate: cfg.DISCOUNT_RATE, price: discountPrice },
+    today: ymd_(now.y, now.m, now.d),
     homeFrom: ymd_(homeFromDate.getUTCFullYear(), homeFromDate.getUTCMonth() + 1, homeFromDate.getUTCDate()),
     stats: { currentMonthBookedShare: bookedShare, capacity: capacity, booked: bookedCount },
   };
@@ -262,7 +263,7 @@ function publicSchedule_(schedule, cfg) {
   return {
     business: {
       name: cfg.BUSINESS_NAME, currency: cfg.CURRENCY, price: cfg.SESSION_PRICE,
-      openHour: cfg.OPEN_HOUR, closeHour: cfg.CLOSE_HOUR, cancelDays: cfg.CANCEL_FREE_DAYS,
+      openHour: cfg.OPEN_HOUR, closeHour: cfg.CLOSE_HOUR, cancelDays: cfg.CANCEL_FREE_DAYS, lastMinuteAfter: cfg.LAST_MINUTE_AFTER_DAY,
     },
     home: {
       minDays: cfg.HOME_MIN_DAYS_AHEAD, from: schedule.homeFrom, makeup: cfg.HOME_MAKEUP_PRICE, hours: cfg.HOME_VISIT_HOURS,
@@ -272,6 +273,7 @@ function publicSchedule_(schedule, cfg) {
     },
     contact: publicContact_(cfg),
     months: schedule.months,
+    today: schedule.today,
     days: compactDays_(schedule.days, cfg),
     discount: schedule.discount,
   };
